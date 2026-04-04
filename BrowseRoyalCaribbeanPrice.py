@@ -1,20 +1,70 @@
-import requests
-from datetime import datetime
 import argparse
+import locale
+import os
+import re
+import requests
+import sys
+import platform
+
+from datetime import datetime, date
+from unicodedata import combining, normalize
 
 dateDisplayFormat = "%x"
+GREEN = '\033[1;32m'
+BLUE = '\033[94m'
+RESET = '\033[0m' # Resets color to default
 
-##########
-# Get Ships
+appkey_mobile = 'cdCNc04srNq4rBvKofw1aC50dsdSaPuc'
+appversion_mobile = '1.54.0'
+user_agent_mobile = 'okhttp/4.10.0'
+
+user_agent_web = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:148.0) Gecko/20100101 Firefox/148.0'
+appkey_web = 'trL6t38bpvA5p65XlCrhFKzug8NNkqCD'
+
+# Too much output too quickly can overwhelm Python's output buffer, so use this to periodically flush out the buffer
+# Alternatively, we could have called python with -u ("python -u BrowseRoyalCarribbeanPrice.py...")
+flush_print_buffer = sys.stdout.flush
+
+# This "forces" the output on Windows terminals to handle Unicode
+# It's to prevent TypeErrors and UnicodeEncodeErrors
+if sys.platform == "win32":
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    sys.stderr.reconfigure(encoding='utf-8', errors='replace')
+
+# Some terminals (like MobaXterm) were having trouble with printing unicode up arrow/down arrow
+# This code detects it; add to the list as more are found (if needed)
+problem_envs = ["MOBAEXTRACTONTHEFLY", "MOBANOACL"]
+has_terminal_issues = any(k in os.environ for k in problem_envs)
 
 def main():
     parser = argparse.ArgumentParser(description="Browse Royal Caribbean Price")
-    parser.add_argument('-c', '--currency', type=str, default='USD', help='currency (default: USD)')
+    parser.add_argument('-c', '--currency', type=str, default='System', help='currency (default: System Setting)')
     parser.add_argument('-s', '--ship', type=str, help='Ship')
     parser.add_argument('-d', '--saildate', type=str, help='Sail Date (mm/dd/yy format)')
+    parser.add_argument('-o', '--sortorder', choices=['asc', 'desc'], default="asc", help='Set sorting order')
+    parser.add_argument('-k', '--sortkey', choices=['price', 'alpha', 'default'], default="default", help='Set value to sort on')
+    parser.add_argument('-w', '--watchlistcodes', action='store_true', help='Show Codes For Watchlist')
+    parser.add_argument('-a', '--activitysort', choices=['date', 'alpha', 'default'], default="default", help='Show Codes For Watchlist')
+    parser.add_argument('-l', '--logfile', type=str, help='optional logfile, eg. output.txt')
     args = parser.parse_args()
     
     currency = args.currency
+    if currency == "System":
+        currency = getSystemCurrency()
+    
+    if platform.system() == "iOS":
+        global GREEN
+        global RESET
+        global BLUE
+        GREEN = ""
+        RESET = ""
+        BLUE = ""
+
+    if args.logfile:
+       print(f"Logging run to file: {args.logfile}")
+       sys.stdout = Logger(args.logfile)
+       sys.stderr = sys.stdout
+            
     ships = getShips()
 
     if args.ship:
@@ -33,10 +83,10 @@ def main():
         i = 0
         print("Select Ship:")
         for ship in ships:
-            print(f"{i}) {ship['name']}")
+            print(f"{BLUE}{i}{RESET}) {GREEN}{ship['name']}{RESET}")
             i = i + 1
-        print("q - Quit")
-        user_input = input("Enter Ship Number: ")
+        print(f"{BLUE}q{RESET}) - Quit")
+        user_input = input(f"Enter Ship Number: ")
         if user_input == 'q' or user_input == 'Q':
             print("Have a nice day!")
             return
@@ -71,10 +121,10 @@ def main():
             print("")
             print("Select sailing:")
             for sailing in sailings:
-                print(f"{i}) {sailing['displayDate']} {sailing['description']}")
+                print(f"{BLUE}{i}{RESET}) {GREEN}{sailing['displayDate']}{RESET} {sailing['description']}")
                 i = i + 1
-            print("q - Quit")
-            user_input = input("Enter Sailing Number: ")
+            print(f"{BLUE}q{RESET}) - Quit")
+            user_input = input(f"Enter Sailing Number: ")
             if user_input == 'q' or user_input == 'Q':
                 print("Have a nice day!")
                 return
@@ -83,37 +133,139 @@ def main():
         if user_input < numSailings and user_input >= 0:
             sailing = sailings[user_input]
             print("")
-            print(f"Browsing for {ship['name']} sailing on {sailing['displayDate']} ({sailing['description']})")
+            print(f"Browsing for {shipname} sailing on {sailing['displayDate']} ({sailing['description']})")
             print("")
-            print("Direct Link To Royal Caribbean Website: ")
-            print(f"https://www.royalcaribbean.com/account/cruise-planner/category/beverage?bookingId=000000&shipCode={shipcode}&sailDate={sailing['date']}")
+            
+            flush_print_buffer()
+            ports = getSailingDetails(shipcode,sailing['date'])
             print("")
+            
+            isRoyal = "of the Seas" in shipname
+            
+            if isRoyal:
+                print("Direct Link To Royal Caribbean Cruise Planner Website: ")
+                linkRoot = "https://www.royalcaribbean.com/account/cruise-planner/category/beverage"
+            else:
+                print("Direct Link To Celebrity Cruise Planner Website: ")
+                linkRoot = "https://www.celebritycruises.com/account/cruise-planner/category/drinks"
+                
+            print(f"{linkRoot}?bookingId=123456&shipCode={shipcode}&sailDate={sailing['date']}")
+            print("")
+            
+            numAdults = 2
+            numChildren = 0
+            GetCruisePriceFromAPI(currency, shipcode+sailing['voyageCode'], sailing['date'],numAdults, numChildren)
+            print("")
+            
+            print("Gathering list of products.  This may take a few minutes; please be patient.")
             print("These are public prices, sale prices for you could be less")
             print("")
-            getAllProducts(shipcode,sailing['date'],currency)
-            getAllProductsGraph(shipcode,sailing['date'],currency)
+            printAllProducts(shipcode,sailing['date'],sailing['duration'],currency,args.sortkey,args.sortorder,args.watchlistcodes,ports)
+            
+            print("")
+            print("Gathering list of activities.  This may take a few minutes; please be patient.")
+            flush_print_buffer()
+            activities = getAllActivities(shipcode,sailing['date'])
+            printAllActivities(activities, args.activitysort)
+            
+            print("")
+            print("Gathering list of Main Dining Room Menus.  This may take a few minutes; please be patient.")
+            flush_print_buffer()
+            mdrName = getMDRLocations(shipcode,sailing['date'],isRoyal)
+            printMDRMenus(shipcode, sailing['date'],mdrName,ports)
     else:
         print("Invalid ship selection")
 
-    user_input = input("Hit any key to quit: ")
+    user_input = input("Hit ENTER to quit: ")
     print("Have a nice day!")
+
+class Logger(object):
+    def __init__(self, filename):
+        self.terminal = sys.stdout
+        self.log = open(filename, "a", encoding="utf-8")
+        timestamp_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        delimiter = f"\n{'='*60}\n--- RUN STARTED: {timestamp_str} ---\n{'='*60}\n"
+        self.log.write(delimiter)
+        self.log.flush()
+
+    def write(self, message):
+        self.terminal.write(message)
+        # Remove ANSI color codes so the text file is readable, not filled with \033
+        clean_message = re.sub(r'\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])', '', message)
+        self.log.write(clean_message)
+        self.log.flush()
+
+    def flush(self):
+        self.terminal.flush()
+        self.log.flush()
+
+def daysBetween(sailDate,activityDate):
+    d0 = date(int(sailDate[0:4]), int(sailDate[4:6]), int(sailDate[6:8]))
+    d1 = date(int(activityDate[0:4]), int(activityDate[4:6]), int(activityDate[6:8]))
+    delta = d1 - d0 
+    return(str(delta.days + 1))
+
     
+def getSystemCurrency():
+    # Set the locale to the system's default
+    # An empty string "" makes setlocale search the appropriate environment variables.
+    try:
+        locale.setlocale(locale.LC_ALL, '')
+    except locale.Error as e:
+        print(f"Warning: Could not set locale. Using default 'C' locale. Error: {e}")
+        # Fallback to 'C' locale or handle as needed
+        locale.setlocale(locale.LC_ALL, 'C')
+
+    # Get a dictionary of the local formatting conventions
+    conventions = locale.localeconv()
+    
+    # Extract the international currency symbol (e.g., "USD ")
+    international_symbol = conventions.get('int_curr_symbol', '').strip()
+    return international_symbol
+    
+    
+def sanitizeString(string_to_clean):
+
+    # Some unicode characters don't properly print to ASCII terminals
+    # Convert unicode non-printable punctuation characters
+    tmp_string = string_to_clean.lstrip()
+    tmp_string = tmp_string.replace('\u00AE', '(R)')  # replace zero-width space with space
+    tmp_string = tmp_string.replace('\u200B', ' ')  # replace zero-width space with space
+    tmp_string = tmp_string.replace('\u2013', '-')  # replace en dash with -
+    tmp_string = tmp_string.replace('\u2014', '-')  # replace en dash with -
+    tmp_string = tmp_string.replace('\u2018', '`')  # replace left single quotation with `
+    tmp_string = tmp_string.replace('\u2019', '\'')  # replace right single quotation with '
+    tmp_string = tmp_string.replace('\u201C', '"')  # replace left double quotation with "
+    tmp_string = tmp_string.replace('\u201D', '"')  # replace right double quotation with "
+    tmp_string = tmp_string.replace('\u2120', '(SM)')  # replace right double quotation with "
+
+    if has_terminal_issues:
+        tmp_string = tmp_string.replace('\u2191', '^')  # replace ↑ with ^
+        tmp_string = tmp_string.replace('\u2193', 'v')  # replace ↓ with v
+
+    # Convert unicode non-printable accented characters
+    tmp_string = normalize('NFKD', tmp_string)
+    return ''.join([c for c in tmp_string if not combining(c)])
+
 
 def getShips():
-
     headers = {
-        'appkey': 'cdCNc04srNq4rBvKofw1aC50dsdSaPuc',
+        'appkey': appkey_mobile,
         'accept': 'application/json',
-        'appversion': '1.54.0',
+        'appversion': appversion_mobile,
         'accept-language': 'en',
-        'user-agent': 'okhttp/4.10.0',
+        'user-agent': user_agent_mobile,
     }
 
     params = {
         'sort': 'name',
     }
 
-    response = requests.get('https://api.rccl.com/en/all/mobile/v2/ships', params=params, headers=headers)
+    try:
+        response = requests.get('https://api.rccl.com/en/all/mobile/v2/ships', params=params, headers=headers)
+    except Exception as e:
+        print(f"Can't contact cruise line servers; please try again later\n(program exception '{e}')")
+        exit(1)
 
     shipNames = []
     ships = response.json().get("payload").get("ships")
@@ -123,290 +275,596 @@ def getShips():
         name = ship.get("name")
         shipNames.append({'code': shipCode, 'name': name})
     
+    #Force Hero until it is added to the API
+    shipNames.append({'code': 'HE', 'name': 'Hero of the Seas'})
+    
     return shipNames
 
 
 ###################
 # Get Sailings
-
 def getSailings(shipCode):
     headers = {
-        'appkey': 'cdCNc04srNq4rBvKofw1aC50dsdSaPuc',
+        'appkey': appkey_mobile,
         'accept': 'application/json',
-        'appversion': '1.54.0',
+        'appversion': appversion_mobile,
         'accept-language': 'en',
-        'user-agent': 'okhttp/4.10.0',
+        'user-agent': user_agent_mobile,
     }
 
     params = {
         'resultSet': '300',
     }
 
+    try:
+        response = requests.get(f'https://api.rccl.com/en/royal/mobile/v3/ships/{shipCode}/voyages', params=params, headers=headers)
+    except Exception as e:
+        print(f"Can't contact cruise line servers; please try again later\n(program exception '{e}')")
+        exit(1)
 
-    response = requests.get(f'https://api.rccl.com/en/royal/mobile/v3/ships/{shipCode}/voyages', params=params, headers=headers)
-    voyages = response.json().get("payload").get("voyages")
-    
+    voyages = response.json().get("payload").get("voyages")    
     sailings = []
     for voyage in voyages:
         sailDate = voyage.get("sailDate")
+        duration = voyage.get("duration")
+        voyageCode = voyage.get("voyageCode")
         voyageDescription = voyage.get("voyageDescription")
         sailDateDisplay = datetime.strptime(sailDate, "%Y%m%d").strftime(dateDisplayFormat)
-        sailings.append({'date': sailDate, 'displayDate': sailDateDisplay,'description': voyageDescription})
+        sailings.append({'date': sailDate, 'displayDate': sailDateDisplay,'description': voyageDescription,'duration':duration,'voyageCode':voyageCode})
         
     return sailings
 
 
-###################
-# Get Products
-# This Function Does Not Get All Products
-
-def getProducts(shipCode, sailDate):
-    
+def getSailingDetails(shipCode,sailDate):
     headers = {
-        'appkey': 'cdCNc04srNq4rBvKofw1aC50dsdSaPuc',
+        'appkey': appkey_mobile,
         'accept': 'application/json',
-        'appversion': '1.54.0',
+        'appversion': appversion_mobile,
         'accept-language': 'en',
-        'user-agent': 'okhttp/4.10.0',
+        'user-agent': user_agent_mobile,
     }
 
     params = {
-        'sailingID': shipCode + sailDate,
-        'offset': '0',
-        'availableForSale': 'true',
+        'resultSet': '300',
     }
 
-    response = requests.get('https://api.rccl.com/en/royal/mobile/v3/prices', params=params, headers=headers)
-    print(products = response.json().get("payload"))
+    try:
+        response = requests.get(f'https://api.rccl.com/en/royal/mobile/v3/ships/voyages/{shipCode}{sailDate}/enriched', params=params, headers=headers)
+    except Exception as e:
+        print(f"Can't contact cruise line servers; please try again later\n(program exception '{e}')")
+        exit(1)
+    
+    ports = {}
+    
+    itinerary = response.json().get("payload").get("sailingInfo")[0].get("itinerary")
+    if itinerary is  None:
+        return ports
         
-    response = requests.get('https://api.rccl.com/en/royal/mobile/v3/products', params=params, headers=headers)
-  
-    products = response.json().get("payload").get("products")
-   
-    for product in products:
+    portInfo = itinerary.get("portInfo")
+    
+    for port in portInfo:
+        title = sanitizeString(port.get("title"))
+        arrivalDateTime = port.get("arrivalDateTime")
+        arrivalDateDisplay = datetime.strptime(arrivalDateTime[0:8], "%Y%m%d").strftime(dateDisplayFormat)
+        departureDateTime = port.get("departureDateTime")
+        portType = port.get("portType")
+        day = port.get("day")
+        # Save port names for later
+        ports[int(day)] = title
         
-        productTitle = product.get("productTitle")
-        startingFromPrice = product.get("startingFromPrice")
+        printString = f"Day {day} ({arrivalDateDisplay}): {title}"
+        if portType == "EMBARK":
+            printString += f" ↑ {departureDateTime[9:13]}"
+        elif portType == "DEBARK":
+            printString += f" ↓ {arrivalDateTime[9:13]}"
+        elif title != "Cruising":
+            printString += f" ↓ {arrivalDateTime[9:13]} ↑ {departureDateTime[9:13]}"
+        if portType == "TENDERED":
+            printString += f" (Tendered)"
         
-        availableForSale = product.get("availableForSale")
-        
-        if not availableForSale:
-            continue
-            
-        if not startingFromPrice or not availableForSale:
-            #print(f"{productTitle}: No Price Available")
-            continue
-            
-        adultPrice = startingFromPrice.get("adultPrice")
-        print(f"{productTitle}  {adultPriceString}")
+        portString = sanitizeString(printString)
+        print(portString)
 
-#############################
-def getAllProducts(shipCode,sailDate,currency):
-    productMap = {}
-    productMap["beverage"] = "Beverage Packages"
-    productMap["shorex"] = "Shore Excursions"
-    productMap["dining"] = "Dining Packages"
-    productMap["internet"] = "Internet Packages"
-    productMap["key"] = "VIP Packages"
-    productMap["spa"] = "Spa and Wellness"
-    productMap["onboardactivities"] = "Onboard Activities"
-    productMap["photoPackage"] = "Photo"
-    productMap["arcade"] = "Arcade"
-    productMap["gifts"] = "Gifts and Gear"
-    productMap["fitness"] = "Fitness"
-    
-    # Graph Call needed to get all Pre/Post items
-    #productMap["preandpost"] = "Pre and Post Cruise"
-    
+    if has_terminal_issues:
+        print("(^ means gangway up; v means gangway down)")
+    else:
+        print("(↑ means gangway up; ↓ means gangway down)")
+
+    return ports
+
+
+def getWebCatagories(ship,saildate):
     headers = {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:142.0) Gecko/20100101 Firefox/142.0',
+        'User-Agent': user_agent_web,
         'Accept': 'application/json',
-        'Accept-Language': 'en-US,en;q=0.5',
-        # 'Accept-Encoding': 'gzip, deflate, br, zstd',
-        'X-Requested-With': 'XMLHttpRequest',
-        'AppKey': 'hyNNqIPHHzaLzVpcICPdAdbFV8yvTsAm',
-        'Content-Type': 'application/json',
-        'X-Request-Id': '68c9cf789b5eaf0d9bf17e9d',
-        'Req-App-Id': 'Royal.Web.PlanMyCruise',
-        'Req-App-Vers': '1.79.1',
-        'Account-Id': 'deadface-babe-4000-feed-facade123456',
-        'Origin': 'https://www.royalcaribbean.com',
-        'DNT': '1',
-        'Sec-GPC': '1',
-        'Connection': 'keep-alive',
-        'Referer': 'https://www.royalcaribbean.com/',
-        'Sec-Fetch-Dest': 'empty',
-        'Sec-Fetch-Mode': 'cors',
-        'Sec-Fetch-Site': 'cross-site',
-        # Requests doesn't support trailers
-        # 'TE': 'trailers',
+        'appkey': appkey_web,
+    }
+
+    json_data = {
+        'operationName': 'WebCategories',
+        'variables': {
+            'sailDate': saildate,
+            'shipCode': ship,
+        },
+        'query': 'query WebCategories($shipCode: ShipCodeScalar!, $sailDate: LocalDateScalar!, $regionCode: String) { categories(shipCode: $shipCode, sailDate: $sailDate, regionCode: $regionCode, filter: {limitCategoriesWithProducts: true}) { ... on CategoryResultSuccess { categories { id name } } } }',
+    }
+
+    response = requests.post('https://aws-prd.api.rccl.com/en/royal/web/graphql', headers=headers, json=json_data)
+    
+    productMap = {}
+    
+    catagories1 = response.json().get("data").get("categories")
+    if catagories1 is None:
+        print("No Items for Sale")
+        return productMap
+    
+    catagories = catagories1.get("categories")
+
+    productMap = {}
+    if catagories is None:
+        print("No Items for Sale")
+        return productMap
+        
+    for catagory in catagories:
+        productMap[catagory.get("id")] = catagory.get("name")
+    
+    return productMap
+
+
+def getProductsGraphAllPages(shipCode,sailDate,duration,currency,sortkey,sortorder,key,dayNumber="all"):    
+    headers = {
+        'User-Agent': user_agent_web,
+        'Accept': 'application/json',
+        'appkey': appkey_web,
+    }
+    
+    if sortkey == "price":
+        apiSortKey = "PRICE"
+    elif sortkey == "alpha":
+        apiSortKey = "TITLE"
+    else:
+        apiSortKey = "RANK"
+
+    if sortorder == "desc":
+        apiSortOrder = "DESCENDING"
+    else:
+        apiSortOrder = "ASCENDING"
+        
+    json_data = {
+        'operationName': 'WebProductsByCategory',
+        'variables': {
+            'category': key,
+            'passengerId': '',
+            'shipCode': shipCode,
+            'sailDate': sailDate,
+            'reservationId': '000000',
+            'pageSize': 12, # Changing to more than 20 will not return anything
+            #'currentPage': page, # This will get set later in the code
+            'sorting': {
+                'sortKey': apiSortKey,
+                'sortKeyOrder': apiSortOrder,
+            },
+            'filter': {
+                'includeVariantProducts': False, # Changing to true does not do anything
+            },
+            'currencyCode': currency,
+            'includeFilterInfo': False, # Changing to true does not do anything
+            'includeIfABexperience': False,
+        },
+        'query': 'query WebProductsByCategory($category:String!,$passengerId:String,$shipCode:ShipCodeScalar!,$sailDate:LocalDateScalar!,$reservationId:String,$pageSize:Long,$currentPage:Long,$sorting:Sorting,$filter:FilterInput,$currencyCode:String!){products(category:$category,guestTypes:[ADULT],passengerId:$passengerId,shipCode:$shipCode,sailDate:$sailDate,reservationId:$reservationId,pageSize:$pageSize,currentPage:$currentPage,sorting:$sorting,filter:$filter,currencyIso:$currencyCode){... on CommerceProductResultSuccess{commerceProducts{id title variantOptions{code name} price{currency promotionalPrice shipboardPrice formattedPromotionalPrice formattedBasePrice formattedDailyPrice formattedPromoDailyPrice salesUnit{code name label}}}}}}',
+        }
+        
+        
+    if dayNumber != "all":
+        json_data['variables']['filter']['dayNumber']= [ dayNumber, ]
+            
+    products = []
+    for page in range(100):        
+        json_data['variables']['currentPage'] = page
+            
+        try:
+            response = requests.post('https://aws-prd.api.rccl.com/en/royal/web/graphql', headers=headers, json=json_data)
+        except Exception as e:
+            print(f"Can't contact cruise line servers; please try again later\n(program exception '{e}')")
+            return products
+            
+        tempProducts = response.json().get("data").get("products").get("commerceProducts")
+        if tempProducts is None:
+            break
+        else:
+            products = products + tempProducts 
+        
+    return products
+
+
+def printAndSortProducts(products,sortkey,sortorder,currency,key,showWatchlistCodes):
+    if products is None:
+        return
+     
+    # Alpha Sort via API does not always work, so do a force sort with @AESternberg code
+    # Price Sorting works fine from the API 
+    # Ultimate dinning package always starts with a " ", so this removes any leading spaces
+    if sortkey == 'alpha':
+        if sortorder == 'desc':
+            sorted_products = sorted(products, key=lambda product: product['title'].lstrip(), reverse=True)
+        else:
+            sorted_products = sorted(products, key=lambda product: product['title'].lstrip())
+    else:
+        sorted_products = products
+
+    for product in sorted_products:        
+        currentId = product.get("id")
+        if product.get("price") == []:
+            continue
+        priceStruct = product.get("price")[0]
+
+        title = sanitizeString(product.get("title"))
+        price = priceStruct.get("formattedPromotionalPrice")
+        if price is None:
+            price = priceStruct.get("formattedBasePrice")
+        
+        if price is None:
+            price = priceStruct.get("shipboardPrice")
+            
+        if price is None:
+            continue
+        
+        # Remove any currency codes/$/Pound Sign and spaces
+        price = re.sub(r'[^0-9\.]', '', price)
+        price = price.replace(" ", "")
+        if price == 0:
+            continue
+
+        unit = priceStruct.get("salesUnit").get("name")
+        
+        printString = f"\t{title} {GREEN}{price} {currency}{RESET}"
+        
+        if unit == "Per Night":
+            printString =  printString + " per night" 
+        
+        if unit == "Per Day":
+            printString =  printString + " per day"
+        
+        if showWatchlistCodes == True:
+            printString += f" (prefix: {key}, product: {currentId})"
+        
+        print(printString)
+            
+        # Skip first variant, as it is the default
+        for variantOption in product.get("variantOptions")[1:]:
+           variantCode = variantOption.get("code")
+           variantName = variantOption.get("name")
+           if "Bottles" in variantName:
+               variantName = variantName + " (larger option)"
+           
+           printString = f"\t{variantName} Price Not Available"
+           if showWatchlistCodes == True:
+               printString += f" (prefix: {key}, product: {variantCode})" 
+           
+           print(printString)
+
+           
+def printAllProducts(shipCode,sailDate,duration,currency,sortkey,sortorder,showWatchlistCodes,ports):
+    productMap = getWebCatagories(shipCode,sailDate)
+        
+    for key in productMap:
+        print(f"{BLUE}{productMap[key]}{RESET}")
+        
+        # Display Shore Excursions by day
+        if key == "shorex":
+            for day in range(1,duration+2):
+                products = getProductsGraphAllPages(shipCode,sailDate,duration,currency,sortkey,sortorder,key,day)
+                if products != []:
+                    portTitle = ports.get(int(day),"")
+                    print(f"   Day {day} : {portTitle}")
+                    printAndSortProducts(products,sortkey,sortorder,currency,key,showWatchlistCodes)
+        else:
+            products = getProductsGraphAllPages(shipCode,sailDate,duration,currency,sortkey,sortorder,key,"all")
+            printAndSortProducts(products,sortkey,sortorder,currency,key,showWatchlistCodes)
+
+        flush_print_buffer()
+
+
+def getAllActivities(shipCode, sailDate):
+    headers = {
+        'appkey': appkey_mobile,
+        'accept': 'application/json',
+        'user-agent': user_agent_mobile,
+        'appversion': appversion_mobile,
     }
 
     params = {
-        'reservationId': '000000',
-        'startDate': sailDate,
-        'currentPage': '0',
-        'pageSize': '1000',
-        'currencyIso': currency,
-        'regionCode': 'ISLAN',
-    }
-    json_data = {
-        'textSearch': None,
-        'sortKey': 'rRank-asc',
-        'filterFacets': None,
-    }
-    
-    for key in productMap:
-        print(productMap[key])
-
-        response = requests.post(
-            f'https://aws-prd.api.rccl.com/en/royal/web/commerce-api/catalog-unauth/v2/{shipCode}/categories/{key}/products',
-            params=params,
-            headers=headers,
-            json=json_data,
-        )
-
-        if response.status_code != 200:
-            print(f"Error getting voyage information (API https://aws-prd.api.rccl.com/en/royal/web/commerce-api/catalog-unauth/v2/{shipCode}/categories/{key}/products returned error code {response.status_code}). Quitting.")
-            quit()
-
-        payload = response.json().get("payload")
-        if payload is None:
-            continue
-            
-        products = payload.get("products")
-        if products is None:
-            continue
-     
-        for product in products:
-            title = product.get("title")
-            price = product.get("lowestAdultPrice")
-            if price == 0:
-                continue
-                           
-            printString = f"\t{title}:  {price} {currency}"
-            
-            if product.get("salesUnit") in [ 'PER_DAY' ]:
-                printString =  printString + " per day" 
-            
-            if product.get("salesUnit") in [ 'PER_NIGHT' ]:
-                printString =  printString + " per night"
-             
-            # Promo % off is basically a scam, do not print it 
-            #promoDescription = product.get("promoDescription")    
-            #if promoDescription is not None:
-            #    promoName = promoDescription.get("displayName")
-            #    printString = printString + f" - {promoName}"
-            
-            print(printString)
-
-def getAllProductsGraph(shipCode,sailDate,currency):
-    productMap = {}
-    #productMap["beverage"] = "Beverage Packages"
-    #productMap["shorex"] = "Shore Excursions"
-    #productMap["dining"] = "Dining Packages"
-    #productMap["internet"] = "Internet Packages"
-    #productMap["key"] = "VIP Packages"
-    #productMap["spa"] = "Spa and Wellness"
-    #productMap["onboardactivities"] = "Onboard Activities"
-    #productMap["photoPackage"] = "Photo"
-    #productMap["arcade"] = "Arcade"
-    #productMap["gifts"] = "Gifts and Gear"
-    #productMap["fitness"] = "Fitness"
-    
-    # Graph Call needed to get all Pre/Post items
-    # Use other API call for all others
-    productMap["preandpost"] = "Pre and Post Cruise"
-    
-    headers = {
-    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:146.0) Gecko/20100101 Firefox/146.0',
-    'Accept': 'application/json',
-    'Accept-Language': 'en-US,en;q=0.5',
-    # 'Accept-Encoding': 'gzip, deflate, br, zstd',
-    'gqlRouter': 'products',
-    'appkey': 'trL6t38bpvA5p65XlCrhFKzug8NNkqCD',
-    'Operating-System': 'Firefox 146.0',
-    'Operating-System-Version': '146.0',
-    'X-APOLLO-OPERATION-NAME': 'WebProductsByCategory',
-    'X-APOLLO-OPERATION-TYPE': 'query',
-    'channel': 'web',
-    'X-Request-Id': '696582d9e496660a4aaf61ac',
-    'Req-App-Id': 'Royal.Web.PlanMyCruise',
-    'Req-App-Vers': '1.83.0',
-    'Account-Id': 'deadface-babe-4000-feed-facade123456',
-    'Content-Type': 'application/json',
-    'Origin': 'https://www.royalcaribbean.com',
-    'DNT': '1',
-    'Sec-GPC': '1',
-    'Connection': 'keep-alive',
-    'Referer': 'https://www.royalcaribbean.com/',
-    'Sec-Fetch-Dest': 'empty',
-    'Sec-Fetch-Mode': 'cors',
-    'Sec-Fetch-Site': 'cross-site',
-    # Requests doesn't support trailers
-    # 'TE': 'trailers',
-    }
-
-    
-    
-    for key in productMap:
-        print(productMap[key])
-
-        json_data = {
-            'operationName': 'WebProductsByCategory',
-            'variables': {
-                'category': key,
-                'passengerId': '',
-                'shipCode': shipCode,
-                'sailDate': sailDate,
-                'reservationId': '000000',
-                'pageSize': 12,
-                'currentPage': 0,
-                'sorting': {
-                    'sortKey': 'RANK',
-                    'sortKeyOrder': 'ASCENDING',
-                },
-                'filter': {
-                    'includeVariantProducts': False,
-                },
-                'currencyCode': currency,
-                'includeFilterInfo': False,
-                'includeIfABexperience': False,
-            },
-            'query': 'query WebProductsByCategory($category: String!, $passengerId: String, $shipCode: ShipCodeScalar!, $sailDate: LocalDateScalar!, $reservationId: String, $pageSize: Long, $currentPage: Long, $sorting: Sorting, $filter: FilterInput, $currencyCode: String!, $includeFilterInfo: Boolean!, $includeIfABexperience: Boolean!) {\n  products(\n    category: $category\n    guestTypes: [ADULT]\n    passengerId: $passengerId\n    shipCode: $shipCode\n    sailDate: $sailDate\n    reservationId: $reservationId\n    pageSize: $pageSize\n    currentPage: $currentPage\n    sorting: $sorting\n    filter: $filter\n    currencyIso: $currencyCode\n  ) {\n    ... on CommerceProductResultSuccess {\n      __typename\n      commerceProducts {\n        activityLevel {\n          code\n          description\n          name\n          __typename\n        }\n        ageRanges {\n          guestType\n          maxValue\n          minValue\n          __typename\n        }\n        approvalStatus {\n          code\n          name\n          __typename\n        }\n        bookingEligibility {\n          allowed\n          reason\n          __typename\n        }\n        categories {\n          code\n          name\n          description\n          subCategories {\n            code\n            name\n            description\n            order\n            __typename\n          }\n          __typename\n        }\n        classifications {\n          code\n          name\n          __typename\n        }\n        dayPorts {\n          day\n          name\n          portCode\n          port\n          __typename\n        }\n        media {\n          source {\n            altText\n            path\n            __typename\n          }\n          type\n          primary\n          __typename\n        }\n        price {\n          currency\n          promotionalPrice\n          shipboardPrice\n          formattedPromotionalPrice\n          formattedBasePrice\n          formattedDailyPrice\n          formattedPromoDailyPrice\n          salesUnit {\n            code\n            name\n            label\n            __typename\n          }\n          __typename\n        }\n        isAtYourLeisure\n        restrictions {\n          maxValue\n          minValue\n          operator\n          restrictionDisplayText\n          unit\n          __typename\n        }\n        references {\n          source\n          target\n          type\n          __typename\n        }\n        stock {\n          stockLevel\n          stockLevelStatus\n          __typename\n        }\n        type {\n          id\n          name\n          __typename\n        }\n        variantOptions {\n          code\n          offer\n          options {\n            code\n            name\n            label\n            sequence\n            __typename\n          }\n          __typename\n        }\n        accessible\n        id\n        baseId\n        defaultVariantId\n        variantType\n        categoryIds\n        title\n        shortDescription\n        trending @include(if: $includeIfABexperience) {\n          code\n          name\n          __typename\n        }\n        popular @include(if: $includeIfABexperience) {\n          code\n          name\n          __typename\n        }\n        new @include(if: $includeIfABexperience) {\n          code\n          name\n          __typename\n        }\n        recommended\n        mostPopular\n        productInterests {\n          code\n          name\n          __typename\n        }\n        complimentary\n        promotion {\n          description\n          value\n          type\n          title\n          displayName\n          code\n          __typename\n        }\n        isALaCarte\n        diningType\n        productStatus\n        description\n        highlights\n        __typename\n      }\n      filterInfo @include(if: $includeFilterInfo) {\n        locations {\n          code\n          name\n          count\n          city\n          region\n          day\n          __typename\n        }\n        activityLevels {\n          code\n          name\n          __typename\n        }\n        durations {\n          code\n          name\n          __typename\n        }\n        interests {\n          code\n          name\n          __typename\n        }\n        subcategories {\n          code\n          name\n          order\n          count\n          __typename\n        }\n        __typename\n      }\n      pageInfo {\n        totalResults\n        totalPages\n        __typename\n      }\n    }\n    ... on CommerceProductExceptions {\n      exceptions {\n        ... on InvalidCategoryException {\n          exceptionType\n          message\n          code\n          title\n          __typename\n        }\n        __typename\n      }\n      __typename\n    }\n    __typename\n  }\n}',
+            'sailingID': shipCode + sailDate,
+            'limit': '200',
+            'offset': '0',
+            #'availableForSale': 'FALSE',
         }
-
-        response = requests.post('https://aws-prd.api.rccl.com/en/royal/web/graphql', headers=headers, json=json_data)
     
-        payload = response.json().get("data")
-        if payload is None:
-            continue
+    products = []
+    for offset in range(0,10000,200):
+        params['offset'] = offset
         
-        products = payload.get("products").get("commerceProducts")
-        if products is None:
-            continue
-     
-        for product in products:
-            title = product.get("title")
-            price = product.get("price")[0].get("formattedBasePrice")
-            if price == 0:
-                continue
+        response = requests.get('https://api.rccl.com/en/royal/mobile/v3/products', params=params, headers=headers)
 
-            printString = f"\t{title} {price} {currency}"
+        if response.json() is None or response.json().get("payload") is None:
+            return products
             
-            if product.get("salesUnit") in [ 'PER_DAY' ]:
-                printString =  printString + " per day" 
+        tempProducts = response.json().get("payload").get("products")
+
+        for product in tempProducts:
+            productType = product.get("productType").get("productType")
             
-            if product.get("salesUnit") in [ 'PER_NIGHT' ]:
-                printString =  printString + " per night"
-             
-            # Promo % off is basically a scam, do not print it 
-            #promoDescription = product.get("promoDescription")    
-            #if promoDescription is not None:
-            #    promoName = promoDescription.get("displayName")
-            #    printString = printString + f" - {promoName}"
+            if productType != "NON_REVENUE_SCHEDULABLE":
+                continue
+                
+            productTitle = product.get("productTitle")
+            location = product.get("productLocation").get("locationTitle","")
             
-            print(printString)
+            if location is None:
+                location = ""
+                
+            offering = product.get("offering")
+            for offer in offering:
+                if offer is not None:                    
+                    offeringDate = offer.get("offeringDate")
+                    offeringTime = offer.get("offeringTime")
+                    day = daysBetween(sailDate,offeringDate)
+                    products.append({'productTitle':productTitle,'location':location,'offeringDate':offeringDate,'offeringTime':offeringTime,'day':day})
+                    
+    return products
+
+
+def printAllActivities(activities, sortorder):
+    if len(activities) == 0:
+        print("No Activities Scheduled")
+        return
+    
+    if sortorder == 'date':
+        sorted_activities = sorted(activities, key=lambda activity: (activity['offeringDate'],activity['offeringTime']))
+    elif sortorder == 'alpha':
+        # This is likely unnecessary, but here just in case RCCL default is no longer alphabetical order
+        sorted_activities = sorted(activities, key=lambda activity: activity['productTitle'])
+    else:
+        sorted_activities = activities
+
+    # Lots of activities are still overflowing the buffer, so periodically flush it
+    num_printed = 0
+    if not num_printed % 250:
+        flush_print_buffer()
+    
+    for activity in sorted_activities:
+        productTitle = sanitizeString(activity.get("productTitle"))
+        location = sanitizeString(activity.get("location"))
+        offeringDate = datetime.strptime(activity.get("offeringDate"), "%Y%m%d").strftime("%B %d, %Y")
+        offeringTime = activity.get("offeringTime")
+        day = activity.get("day")
+        print(f"{productTitle}\t {location} {GREEN}{offeringDate} (Day {day}) {offeringTime}{RESET}")
+
+    
+def GetCruisePriceFromAPI(currency, packageCode, sailDate, numAdults, numChildren):
+    cookies = {
+        'currency': currency,
+    }
+
+    headers = {
+        'User-Agent': user_agent_web,
+        'Accept': '*/*',
+        'Accept-Language': 'en-US,en;q=0.9',
+        'currency': currency,
+    }
+        
+    formattedSailDate = sailDate[0:4] + "-" + sailDate[4:6] + "-" + sailDate[6:8]
+    
+    filterString = f"id:{packageCode}|adults:{numAdults}|children:{numChildren}|startDate:{formattedSailDate}~{formattedSailDate}"
+    
+    json_data = {
+        'operationName': 'cruiseSearch_Cruises',
+        'variables': {
+            'filters': filterString,
+            'qualifiers': '',
+            'enableNewCasinoExperience': False,
+            'sort': {
+                'by': 'RECOMMENDED',
+            },
+            'pagination': {
+                'count': 100,
+                'skip': 0,
+            },
+        },
+        'query': 'query cruiseSearch_Cruises($filters: String) {cruiseSearch(filters: $filters) {results {cruises {id sailings {sailDate stateroomClassPricing {price {value currency { code }} stateroomClass {id name content { code } }}}}}}}',
+    }
+
+    resp = requests.post('https://www.royalcaribbean.com/cruises/graph', cookies=cookies, headers=headers, json=json_data)
+
+    cruises = resp.json()["data"]["cruiseSearch"]["results"]["cruises"]
+    if cruises:
+        sailings = cruises[0]["sailings"]
+    else:
+        print("         Sailing is sold out")
+        return
+       
+    for sailing in sailings:
+        if sailing["sailDate"].replace("-", "") != sailDate and sailing["sailDate"] != sailDate:
+            continue
             
+        print("Cheapest available cabins for this sailing:")
+        prices = sailing["stateroomClassPricing"]
+        for price in prices:
+            cabinCode = price["stateroomClass"]["content"]["code"]                
+            cabinType = price["stateroomClass"]["name"]
+            
+            if price["price"] is None:
+                print(f"\t{cabinType} sold out")
+            else:    
+                numPassengers = int(numAdults) + int(numChildren)
+                cabinCostPerPerson = float(price["price"]["value"]) * numPassengers
+                print(f"\t{GREEN}{cabinCostPerPerson} {currency}{RESET}: Cheapest {cabinType} Price for {numPassengers}")
+
+
+# This is not needed, as dress code is in list of activities
+def printThemeNights(shipCode,sailDate,duration):
+    headers = {
+        'appkey': appkey_mobile,
+        'accept': 'application/json',
+        'user-agent': user_agent_mobile,
+        'appversion': appversion_mobile,
+    }
+
+    response = requests.get(f'https://api.rccl.com/en/royal/mobile/v1/ships/{shipCode}/sailDate/{sailDate}/needToKnow', headers=headers)
+
+    payload = response.json().get("payload")
+
+    word_list = ["dress", "attire", "theme","casual"]
+
+    foundTheme = 0
+    for needToKnowCard in payload.get("needToKnowCards"):
+        includedDayCards = needToKnowCard.get("includedDayCards")
+        date = needToKnowCard.get("cardIdentifier")[:8]
+        for card in includedDayCards:
+            title = card.get("cardTitle")
+            titleLower = card.get("cardTitle").lower()
+            #if date == '20260402': # I use this to find missing themes
+            #    print(title)
+                
+            if any(word.lower() in titleLower for word in word_list):
+                if "address" in titleLower:
+                    continue
+                foundTheme += 1
+                
+                day = daysBetween(sailDate,date)
+                subtitle = re.split(r'[.!]+', card.get("cardSubtitle"))[0].replace("<p>", "").replace("&nbsp;","")
+                offeringDate = datetime.strptime(date, "%Y%m%d").strftime("%B %d, %Y")
+                print(f"{GREEN}{offeringDate} (Day {day}){RESET} {title}: {subtitle}")
+    
+    if foundTheme == 0:
+        print("Themes Not Available")
+    elif foundTheme < duration:
+        print("Themes Not Fully Loaded")    
+    flush_print_buffer()
+
+
+def getMDRLocations(shipCode,sailDate,isRoyal):
+    # This gets the main dinning room name to reduce API data request
+    headers = {
+    'appkey': appkey_mobile,
+    'content-type': 'application/json',
+    'user-agent': user_agent_mobile,
+    }
+
+    json_data = {
+        'operationName': 'MobileAppPLPVenues',
+        'variables': {
+            'category': 'dining',
+            'sailDate': sailDate,
+            'shipCode': shipCode,
+            'reservationId': '',
+            'passengerId': '',
+            'guestTypes': [
+                'ADULT',
+            ],
+            'filter': {
+                'includeNonRevenueProducts': True,
+
+                'subCategories': [
+                    'dining_main','food_main',
+                ],
+            },
+        },
+        'query': 'query MobileAppPLPVenues($category: String!, $sailDate: LocalDateScalar!, $shipCode: ShipCodeScalar!, $reservationId: String!, $passengerId: String!, $guestTypes: [GuestType!], $filter: ProductVenueFilterInput) { productsByVenueCategories(category: $category, shipCode: $shipCode, sailDate: $sailDate, passengerId: $passengerId, reservationId: $reservationId, filter: $filter, guestTypes: $guestTypes) { ... on VenueCategoryResultSuccess { venueCategories { venueSubCategories { venues { id title categoryIds } } } } ... on VenueCategoryExceptions { exceptions { ... on ProductsNotFound { exceptionType message } ... on VenueCategoryNotFound { exceptionType message } ... on VenuesNotFound { exceptionType message } } } } }',
+    }
+
+    if not isRoyal:
+        json_data['variables']['category'] = 'food'
+        
+    response = requests.post('https://api.rccl.com/en/royal/mobile/graphql', headers=headers, json=json_data)
+    
+    venueIds = []
+    
+    productsByVenueCategories = response.json().get("data").get("productsByVenueCategories")
+    if productsByVenueCategories is None:
+        return venueIds
+        
+    venues = productsByVenueCategories.get("venueCategories")[0].get("venueSubCategories")[0].get("venues")
+    
+    
+    for venue in venues:
+        # For Royal Caribbean, All menus are the same
+        if isRoyal:
+            if 'Dining Room' in venue.get("title") and "My Time" not in venue.get("title"):
+                venueIds.append(venue.get("id"))
+                return venueIds
+        else:
+            venueIds.append(venue.get("id"))
+    
+    return venueIds
+
+
+def printMDRMenus(shipCode, sailDate, venueIds,ports):
+    headers = {
+    'appkey': appkey_mobile,
+    'content-type': 'application/json',
+    'user-agent': user_agent_mobile,
+    }
+
+    json_data = {
+        'operationName': 'MobileAppMenuDetails',
+        'variables': {
+            'sailDate': sailDate,
+            'shipCode': shipCode,
+            'filter': {
+                'ids': venueIds,
+            },
+        },
+        'query': 'query MobileAppMenuDetails($sailDate: LocalDateScalar!, $shipCode: ShipCodeScalar!, $filter: VenueFilterInput) { venues(sailDate: $sailDate, shipCode: $shipCode, filter: $filter) {  ... on VenueResultSuccess { venues { id menus { day timeOfDay name sections { menuItems { title } name } } title } } ... on VenueExceptions { exceptions {  ... on VenueNotFound {  message } } } } }',
+    }
+
+    response = requests.post('https://api.rccl.com/en/royal/mobile/graphql', headers=headers, json=json_data)
+
+    venues1 = response.json().get("data").get('venues')
+    if venues1 is None:
+        print("Menus not yet populated; please check again later")
+        return
+        
+    venues = venues1.get('venues')
+    
+    for venue in venues:
+        menus = venue.get("menus")        
+        if len(menus) == 0:
+            print("Menus not yet populated; please check again later")
+            return
+
+        for menu in menus:
+            day = menu.get("day")
+            timeOfDay = menu.get("timeOfDay")
+            name = menu.get("name")
+            if "Beverage" in name or "Wine" in name or "Wine" in timeOfDay:
+                continue
+                
+            sections = menu.get("sections")
+            portTitle = sanitizeString(ports.get(int(day),""))
+            # Celebrity sometimes returns too many menus!
+            if portTitle == "":
+                continue
+                
+            print(f"{GREEN}Day {day} {timeOfDay} {name}{RESET} : {portTitle}")
+            for section in sections:
+                sectionName = sanitizeString(section.get("name"))
+                if "Juices" in sectionName or "Coffee" in sectionName or "Specialty" in sectionName or "Allergens" in sectionName or "Beverage" in sectionName or "Wine" in sectionName or "Private" in sectionName:
+                    continue
+                    
+                print(f"{BLUE}{sectionName}{RESET}")
+                for menuItem in section.get("menuItems"):
+                    title = sanitizeString(menuItem.get("title"))
+                    if "Safety" in title or "Recommendations" in title or "" == title:
+                        continue
+
+                    # For the theme of dinner, the API is listing both the sectionName and title as the same
+                    # No need to clutter the screen with both
+                    if title == sectionName:
+                        continue
+
+                    print(title)
+                print("")       
+    
 if __name__ == "__main__":
     main()

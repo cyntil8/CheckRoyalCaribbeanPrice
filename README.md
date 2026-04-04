@@ -4,15 +4,16 @@ Checks if you have the cheapest price for your **Royal Caribbean** and **Celebri
 - ✅ Alerts you if a lower price is available (email, ntfy, Home Assistant, etc) 
 - ✅ Finds deals specific to each passenger (loyalty or casino status, age-based or room specials) where other "royal price trackers" only find publicly available (often higher) prices
 - ✅ Shows currently assigned cabin in Royal's backend system (*likely* the room you will get if purchased a GTY "We choose your room")
-- ✅ Shows the payment balance Royal's backend system thinks they are owed (does not include TA's take!)
+- ✅ Shows the payment balance Royal's backend system thinks they are owed (does not include TA's take!) and estimated final payment date
 - ✅ Supports multiple Royal and Celebrity accounts or linked cruises
 - ✅ Handles all currencies (checks each item based on the currency used to purchase it)
-- ✅ Can automatically check **cabin prices** for any cruise you booked
+- ✅ Can automatically check **cabin prices** for any cruise you booked, using loyalty/senior/resident discounts
 - ✅ Can create a "watchlist" to check prices of items you have not purchased (thanks @jhedlund)  
-- ✅ Can also watchlist **cabin prices** with just a booking URL (no login required)  
+- ✅ Can also watchlist **cabin prices** with just a booking URL (no login required, supports discounts)  
+- ✅ Can display active sitewide promotions (flash sales, percentage-off deals) for each sailing
 - ✅ Runs on Windows, macOS, Linux, Docker, iOS, and Home Assistant.
 - ✅ Completely open source, free to use or modify.
-- ✅ Separate `BrowseRoyalCaribbeanPrice.py` script lets you look up any cruise's addon prices, no setup required
+- ✅ Separate `BrowseRoyalCaribbeanPrice.py` script lets you look up any cruise's addon prices, cabin prices, onboard activity schedule, MDR menus, and dress codes. No setup/account required!
    
 
 > ⚠️ This is **not a hack**. All API calls and data are publicly available. The script simply automates what you can do on the Royal Caribbean website.
@@ -21,18 +22,26 @@ Checks if you have the cheapest price for your **Royal Caribbean** and **Celebri
 
 If the code saved you money or correctly predicted your cabin number, star the repo and/or post your success on [r/RoyalCaribbean](https://www.reddit.com/r/royalcaribbean/) !
 
-## Install (Recommended, any Operating System, and you can edit code to your liking)
+## Install (Windows 10/11 Option) - Python Not Required!
+1. Download [CheckRoyalCaribbeanPrice.exe](https://github.com/jdeath/CheckRoyalCaribbeanPrice/releases/latest/download/CheckRoyalCaribbeanPrice.exe) .  Link points to the latest release
+1. Move downloaded file to a folder and click `CheckRoyalCaribbeanPrice.exe` file on your computer
+   - Note: If no config file is found, code will ask to download a simple config file for you and name it correctly. type "y" and hit enter to download
+1. Edit downloaded config.yaml with your user/password. Do not change the spacing before the `-` lines. # means comment and will be ignored
+1. The downloaded configuration file will log the output to "output.txt", this avoids requiring to keep the output on screen.
+1. Click `CheckRoyalCaribbeanPrice.exe` again and watch magic!
+1. After confirmed working, add more options into `config.yaml` and review the automation/notification section below if you want to run it automatically a couple times a day!
+1. To keep output on screen, go to folder you put `CheckRoyalCaribbeanPrice.exe`, type `cmd` and hit enter in the location field. A dos prompt window should open up. Type `CheckRoyalCaribbeanPrice.exe` in the dos prompt:
+
+ 
+<img src="https://github.com/jdeath/CheckRoyalCaribbeanPrice/blob/main/images/Screenshot%202026-03-16%20071344.png" height="120"> <img src="https://github.com/jdeath/CheckRoyalCaribbeanPrice/blob/main/images/Screenshot%202026-03-16%20071642.png" height="120">
+
+7. Optional: For advanced users, you can compile the .exe yourself (because you do not trust files from the internet) with: `pyinstaller -F --collect-all apprise --collect-all bs4 CheckRoyalCaribbeanPrice.py` 
+
+## Install (Recommended Option, any Operating System Windows/Linux/Mac, and you can edit code to your liking)
 1. Install python3 (3.12 works fine) `https://www.python.org/downloads/`
 1. Download the [CheckRoyalCaribbeanPrice.py](https://raw.githubusercontent.com/jdeath/CheckRoyalCaribbeanPrice/refs/heads/main/CheckRoyalCaribbeanPrice.py) from this repo or `git clone https://github.com/jdeath/CheckRoyalCaribbeanPrice.git`
 1. `pip install requests Apprise bs4`
-
-## Install (Windows 10/11 Only)
-1. Download `CheckRoyalCaribbeanPrice.exe` from release assets `https://github.com/jdeath/CheckRoyalCaribbeanPrice/releases`
-    -   Note: A windows .exe is auto created upon every release, but the Python code in repo may be newer. 
-    -   Only if you want to build a binary yourself, you can run `pyinstaller -F --collect-all apprise --collect-all bs4 CheckRoyalCaribbeanPrice.py`
-2. Make the config.yaml file as described below in the Edit Config File section
-   -   Note: if you make a text file in windows with New->Text file , it may look like it is named `config.yaml`, but it is actually named `config.yaml.txt` . In the windows file browser, go to View->Show and make sure "File Name Extensions" is checked. Then remove the .txt from the end of the file so it is actually named `config.yaml`.
-
+     
 ## Install (iOS / iPhone - May work for Android too)
 This will run a stripped down version to work on the free Python iPhone app. As stripped down, it only supports excursion/drink packages etc. It does not support cruise fare price checks. It does not support apprise notifications, so you will have to watch the log to see any price drops. You need to edit the python file directly (directions below) because it does not use the config.yaml file. But allows you to check prices on the go. Works on the ship even *without* the internet package!
 
@@ -51,6 +60,9 @@ This will run a stripped down version to work on the free Python iPhone app. As 
    -    Select the PhonePriceCheck.py file you downloaded
    -    To run: tap the arrow icon at top right of screen (between a bug icon and a `...` icon)
 6. Look for any price drops in the output
+
+## Install (Home Assistant Addon/App Option)
+See directions at: https://github.com/jdeath/homeassistant-addons/tree/main/royalpricecheck
 
 ## Install (Docker Option - thanks @JDare)
 
@@ -99,63 +111,83 @@ services:
 
 The Docker container will run the price checker on the schedule you have defined.
 
-## Install (Home Assistant Addon/App)
-See directions at: https://github.com/jdeath/homeassistant-addons/tree/main/royalpricecheck
-
 ## Edit Config File
-Create your `config.yaml` file with the below information. Feel free to copy the file `SAMPLE-config.yaml` to `config.yaml`. Edit `config.yaml` and place it in same directory as `CheckRoyalCaribbeanPrice.py` or `CheckRoyalCaribbeanPrice.exe` or when running `CheckRoyalCaribbeanPrice.py` provide the optional argument `-c path/to/config.yaml`.
+If a config file is not found, code will prompt if you want it to automatically download a simple config file.
+
+Create your `config.yaml` file with the below information. Feel free to copy the file `SAMPLE-config.yaml` to `config.yaml`. Edit `config.yaml` and place it in same directory as `CheckRoyalCaribbeanPrice.py` or `CheckRoyalCaribbeanPrice.exe` or when running `CheckRoyalCaribbeanPrice.py` provide the optional argument `-c path/to/config.yaml`. The spacing/alignment is important. (eg. The `-` under accountInfo must be 3 spaces over under the 2nd c in account).  
 ```yaml
 accountInfo:
   - username: "user@gmail.com" # Your Royal Caribbean User Name
-    password: "pa$$word" # Your Royal Caribbean Password (ensure no % in password)
+    password: "pa$$word" # Your Royal Caribbean Password
+    state: "CA" # Optional. Will pull from your account if not set. Override to use different state/province for cabin prices. USA/CAN country only
+    senior: false # Optional. Will pull from booking if not set. Override to force for cabin prices. 
+    military: false # Optional, use military discount for cabin prices. Must be set to true to if military, not in account
+    police: false # Optional, use police/fire/emt discount for cabin prices. Must be set to true to if want to use, not in account
   - username: "user@gmail.com" # Your Celebrity User Name
-    password: "pa$$word" # Your Celebrity Password (ensure no % in password)
+    password: "pa$$word" # Your Celebrity Password
     cruiseLine: "celebrity" # Must indicate if celebrity
-displayCruisePrices: true # Optional, this will display current price for your booked cruises
+displayCruisePrices: true # Optional, this will display current price for your booked cruises. Use above discount codes.
 minimumSavingAlert: 0.00 # Optional, only alert when savings are >= this amount (per-night/per-day items use total savings per item)
+notifyOnError: false # Optional, send Apprise alert if the script fails (default: false)
 cruises: # Optional, this allows you to watch the price of a cruise you have not booked yet
   - cruiseURL: "https://www.royalcaribbean.com/checkout/guest-info?sailDate=2025-12-27&shipCode=VI&groupId=VI12BWI-753707406&packageCode=VI12L049&selectedCurrencyCode=USD&country=USA&cabinClassType=OUTSIDE&roomIndex=0&r0a=2&r0c=0&r0b=n&r0r=n&r0s=n&r0q=n&r0t=n&r0d=OUTSIDE&r0D=y&rgVisited=true&r0C=y&r0e=N&r0f=4N&r0g=BESTRATE&r0h=n&r0j=2138&r0w=2&r0B=BD&r0x=AF&r0y=6aa01639-c2d8-4d52-b850-e11c5ecf7146"
     paidPrice: "3833.74"
   - cruiseURL: "https://www.celebritycruises.com/checkout/guest-info?groupId=RF04FLL-1098868345&packageCode=RF4BH246&sailDate=2025-08-11&country=USA&selectedCurrencyCode=USD&shipCode=RF&cabinClassType=INTERIOR&category=I&roomIndex=0&r0a=2&r0c=0&r0b=n&r0r=n&r0s=n&r0q=n&r0t=n&r0d=OUTSIDE&r0D=y&rgVisited=true&r0C=y&r0e=Y&r0f=Y&r0g=BESTRATE&r0h=n&r0A=1127.6" # Can have as many URLS and price paid as you want. Supports Celebrity too
-    paidPrice: "1127.6"   
+    paidPrice: "1127.6"
 apprise_test: false # Optional
 apprise:  # Optional, see https://github.com/caronc/apprise, can have as many lines as you want.
   - url: "mailto://user:password@gmail.com"
   - url: "ntfy://abcfeg3839439djd"
+logFile: "output.txt"
 ```
 
 If you only want to check cruise addons (drink packages, excursions, etc) and do not want emails or check cruise prices, the config file is simpler. Start with this to see if works. You can have any number of Royal and/or Celebrity accounts:
 ```yaml
 accountInfo:
   - username: "user@gmail.com" # Your Royal Caribbean User Name
-    password: "pa$$word" # Your Royal Caribbean Password (ensure no % in password)
-    cruiseLine: "royal" or "celebrity" # This is optional and defaults to royal
+    password: "pa$$word" # Your Royal Caribbean Password
+    cruiseLine: "royal" # or "celebrity", This is optional and defaults to royal if not present
 ```
 
-To display current cabin prices for your **booked** cruise(s), set displayCruisePrices to true. This will request the current price from Royal's website. The code automatically determines the number of adults and children from your booking. So the price should be accurrate.  The script will not tell you if there is a loyality special, but will find any publically offered OBC and display it (but not subtract it because it only given in USD). The script will tell you if the cabin class (Interior, Balcony, Connecting Balcony, etc) you booked is no longer for sale, which means you cannot reprice. The script will also tell you if you are beyond the final payment date (75-120 days before departure depending on length of cruise), which also means you cannot reprice.
+To log your output to a file, add the LogFile: line and change "output.txt" to whatever you want. If you do not want logging, remove the line
 ```yaml
 accountInfo:
   - username: "user@gmail.com" # Your Royal Caribbean User Name
-    password: "pa$$word" # Your Royal Caribbean Password (ensure no % in password)
+    password: "pa$$word" # Your Royal Caribbean Password
+    cruiseLine: "royal" # or "celebrity", This is optional and defaults to royal if not present
+logFile: "output.txt"
+```
+
+To display current cabin prices for your **booked** cruise(s), set displayCruisePrices to true. This will request the current price from Royal's website. The code automatically determines the number of adults and children from your booking. So the price should be accurrate.  Will apply loyality #, residency (USA/CAN only) and senior discounts automatically from your account/booking. If you are Diamond Plus 340+ on a solo booking, it will automatically apply. It will add fire/police & military discounts if set in your configuration. Residency makes a difference, be sure to set manually if your profile does not have this info! If people in the cabin are from different states than you, suggest making a manual cruise watch for the people in other states than in your account. It will find any publically offered OBC and display it (but not subtract it because it is only given in USD). The script will tell you if the cabin class (Interior, Balcony, Connecting Balcony, etc) you booked is no longer for sale, which means you cannot reprice. The script will also tell you if you are beyond the final payment date (75-120 days before departure depending on length of cruise), which also means you cannot reprice.
+```yaml
+accountInfo:
+  - username: "user@gmail.com" # Your Royal Caribbean User Name
+    password: "pa$$word" # Your Royal Caribbean Password
     cruiseLine: "royal" or "celebrity" # This is optional and defaults to royal
+    state: "CA" # Optional. Will pull from your account if not present. Override to use different state/province for cabin prices. 
+    senior: false # Optional. Will pull from booking if not present. Override to force for cabin prices. 
+    military: false # Optional, use military discount for cabin prices. Must be set to true to if military, not available in account
+    police: false # Optional, use police/fire/emt discount for cabin prices. Must be set to true to if want to use, not available in account
 displayCruisePrices: true
 ```
-If you want to compare cabin prices for your **booked** cruise(s), include the following info in your config, where XXXXXX and YYYYY are your reservation ID. The price can only have a `.` or `,` for the decimal place, do not use an indicator for thousands place. You must provide the price you paid as is not possible to look up via the API. Enter the price paid including taxes and subtract any OBC you received, but excluding any upgrades or gratuities. The code will identify if new booking has OBC and display it (but not subtract it since always give in USD). If price is lower and before the final payment date (even if you paid in full), do a mock booking on the website to confirm then call your travel agent. 
+If you want to compare cabin prices for your **booked** cruise(s), include the following info in your config, where XXXXXX and YYYYY are your reservation ID. The price can only have a `.` or `,` for the decimal place, do not use an indicator for thousands place. You must provide the price you paid as is not possible to look up via the API. Enter the price paid including taxes and subtract any OBC you received. The code will identify if new booking has OBC and display it (but not subtract it since always give in USD). If you booked with a refundable deposit, put an R before the Price (R1999.98). If you booked with included gratitues, put a G in front of the price (G1999.99). If Celebrity with All-In price put an A (A1999.99). If you booked with trip insurance, put an I in front of price (I1999.99). You can use any or all combinations (GIRA1999.99). This will cause the code to request the correct price from the API.
+
+If price is lower and before the final payment date (even if you paid in full), do a mock booking on the website to confirm then call your travel agent. 
 ```yaml
 accountInfo:
   - username: "user@gmail.com" # Your Royal Caribbean User Name
-    password: "pa$$word" # Your Royal Caribbean Password (ensure no % in password)
+    password: "pa$$word" # Your Royal Caribbean Password 
     cruiseLine: "royal" or "celebrity" # This is optional and defaults to royal
 displayCruisePrices: true
 reservationPricePaid:
   'XXXXXX': 4568.48
-  'YYYYYY': 4172.71
+  'YYYYYY': R4172.71
 ```
-If you only want to check cruise prices you have **not** booked yet and do not want email notifications, the account information is not needed by the tool. Config file can look like this:
+If you only want to check cruise prices you have **not** booked yet and do not want email notifications, the account information is not needed by the tool. Config file can look like this. Do not add letters before this paidPrice.
 ```yaml
 cruises:
   - cruiseURL: "https://www.royalcaribbean.com/checkout/guest-info?sailDate=2025-12-27&shipCode=VI&groupId=VI12BWI-753707406&packageCode=VI12L049&selectedCurrencyCode=USD&country=USA&cabinClassType=OUTSIDE&roomIndex=0&r0a=2&r0c=0&r0b=n&r0r=n&r0s=n&r0q=n&r0t=n&r0d=OUTSIDE&r0D=y&rgVisited=true&r0C=y&r0e=N&r0f=4N&r0g=BESTRATE&r0h=n&r0j=2138&r0w=2&r0B=BD&r0x=AF&r0y=6aa01639-c2d8-4d52-b850-e11c5ecf7146"
-    paidPrice: "3833.74" 
+    paidPrice: "3833.74"
 ```
 
 If you would like to assign names to cruise reservation numbers to more easily correlate which cruise is being displayed populate the following section:
@@ -180,15 +212,28 @@ To only alert when a price drop meets a minimum savings threshold, set minimumSa
 minimumSavingAlert: 2.00
 ```
 
+To get an alert if the script fails to run (crash, bad config, network error, etc), set notifyOnError. This sends a short Apprise notification and exits with a non-zero code so schedulers can detect the failure. If not set or set to false, failures only show in the console/log.
+```yaml
+notifyOnError: true
+```
+
+To display active sitewide promotions (flash sales, percentage-off deals) for each of your sailings, set showPromos to true. This queries the Royal Caribbean promotions API and shows any current deals with their discount, valid dates, and countdown timers.
+```yaml
+showPromos: true
+```
+
 
 ## Get Cruise URL for Watchlist Functionality (Optional - This is only for a cruise you have not booked!)
 1. If you want to check the cabin price of a cruise you have booked, see above. This section is just for cruises you have *not* booked yet.
 1. Be sure you are logged out of the Royal Caribbean / Celebrity Website. If you are logged in, the URL you get in Step 5 will not work.
 1. Go to Royal Caribbean or Celebrity and do a mock booking of the room you want, with the same number of adults and kids
-1. Select a cruise and select your room type/room and complete until they ask for your personal information.
+1. Select a cruise and select your room type/room. Be sure to enter your C&A number and any senior/military/police discounts in the "Apply Promo Code and Exclusive Rates" link to the left. **Use your C&A or Celebrity # depending on the cruise. Do not use username. Bug in Royal Website requires your number not username**
+1. If you want a refundable deposit, trip insurance, included gratituies, or Celebrity only All-In package be sure to select them on the "preferences screen"
+1. If you have a coupon code (e.g dp340 for Diamond Plus 340+ on a solo booking), be sure to enter it.
+1. Complete until they ask for your personal/guest information
 1. At this point, you should see a blue bar at the bottom right of webpage with a price
 1. Copy the entire URL from the top of your browser into the cruiseURL field. The url should start with `https://www.royalcaribbean.com/checkout/guest-info?...` or `https://www.celebritycruises.com/checkout/guest-info?...` where `...` is a bunch of stuff. Copy the entire URL
-1. Put the price you paid in the paidPrice field. Remove the `$` and any `,` . Subtract any OBC you recieved from Royal or your TA.
+1. Put the price you paid in the paidPrice field. Remove the `$` and any `,` . Subtract any OBC you recieved from Royal or your TA. Do not add letters in this price, the code can tell from the URL if you included gratities, All-In package, etc.
 1. Run the tool and see if it works
 1. You can add multiple cruiseURL/paidPrice to track multiple cruises or rooms on a cruise
 1. If the code says the price is cheaper, do a mock booking to see if cabin is still available. You need to do this from a new search on the Royal Caribbean / Celebrity website. Do not just put the cruiseURL in your browser.
@@ -196,8 +241,7 @@ minimumSavingAlert: 2.00
 1. Update the pricePaid field to the new price. Remove the `$` ,`£` and any `,` (or `.` if non-USD currency for thousands designator)
 1. If there are no more rooms of the same class available to book, you will not be able to reprice. You will need to wait until a room opens up. The code will print the cheapest interior, outside view, balcony or suite available. These are probably GTY for each class and not the exact type of room you wanted. This is all the public cruise price API returns.
 1. If you only want to check the cruise prices with URL you provide, you do not need to have your `accountInfo` and/or `apprise` in your config file, as they are not necessary.
-1. The latest version checks availabily only for the class of room you have (not a specific room number). This new way is better.
-1. Should always find the current currency (except for OBC which is only in USD). If your currency is not supported, create an issue
+1. Should always give price in your current currency (except for OBC which is only in USD). If your currency is not supported, create an issue
    
 ## Watch List for Beverage Packages/Excursions/etc (Optional)
 The watch list feature allows you to monitor specific cruise add-ons for price drops across all your bookings. When enabled, the system will check each passenger individually for the specified items and alert you if prices drop below your target price.
@@ -231,11 +275,13 @@ watchList: # Optional, items to monitor for price drops across all your bookings
 ### Finding Product Information
 To find the `prefix` and `product` values for items you want to watch:
 1. Go to your Cruise Planner website and browse to the package you want to watch
-2. Inspect the URL to find the `prefix` and `product`, for example for the Premium WIFI 2 Device Package the URL looks like:
+1. Inspect the URL to find the `prefix` and `product`, for example for the Premium WIFI 2 Device Package the URL looks like:
    `https://www.celebritycruises.com/account/cruise-planner/category/pt_internet/product/33F1?bookingId=&shipCode=&sailDate=`
-3. The `prefix` is the path following /category/ (`pt_internet` in this case)
-4. The `product` is the value following /product/ (`33F1` in this case)
-5. Use the advertised price in the cruise panner. Eg. Doo not include gratituty. Use per day price for Beverage Package, UDP, Internet, Key.
+1. The `prefix` is the path following /category/ (`pt_internet` in this case)
+1. The `product` is the value following /product/ (`33F1` in this case)
+1. Use the advertised price in the cruise panner. Eg. Do not include gratituty. Use per day price for Beverage Package, UDP, Internet, Key.
+1. You can also run the `BrowseRoyalCaribbeanPrice.py` with the `-w` flag to print the watchlist codes for every item in a cruise.
+
 ### Example Output
 ```
 [WATCH] Deluxe Beverage Package - John (1234): Book! Deluxe Beverage Package Price is lower: 75.00 than 85.00
@@ -251,6 +297,7 @@ To find the `prefix` and `product` values for items you want to watch:
    - Documentation to generate an app password for gmail is here: https://security.google.com/settings/security/apppasswords
 1. You can delete the whatsapp line, that is included so you know how to add other services. You can also add more lines for an additional gmail accounts.
 1. To test apprise, add a key in your config.yaml that says `apprise_test: true` . This will send a notification, then quit and not run the price check. This key goes above the `apprise:` keys not inside it (see `Edit Config File` section above). Once you know apprise is working, remove the line or set value to `false`
+1. To be alerted if the script fails to run, set `notifyOnError: true` in your `config.yaml`. This sends a short Apprise notification and the script exits with a non-zero code.
 
 ## Run
 1. `python CheckRoyalCaribbeanPrice.py` (recommended, any OS) or `CheckRoyalCaribbeanPrice.exe` (Windows only)
@@ -281,7 +328,8 @@ John   (1234) has best price for Deluxe Beverage Package of: 62.99 (now 72.99)
 Mary   (1234) has best price for Deluxe Beverage Package of: 62.99 (now 72.99)
 Mary   (1234) has best price for VOOM SURF + STREAM Internet Package of: 16.99 (now 18.99)
 
-2025-12-27 Vision of the Seas OUTSIDE 4N: You have best Price of 3612.12 
+8/28/2026 Ovation of the Seas BALCONY XB: You have best price of 1000.0 USD (now 1714.08 USD)
+8/28/2026 Ovation of the Seas BALCONY XB (Loyalty, Residency Discount): You have best price of 1000.0 USD (now 1613.08 USD) #Impact of discounts 
 ```
 If any of the prices are lower, it will send a notification if you set up apprise. Notification will include a link to your order history and the specific date and order number to cancel. Notice on the 2nd reservation, the official room is GTY but the excursions show the currently assigned room in the Royal backend system. This room is likely what you will get!
 
@@ -290,7 +338,9 @@ If any of the prices are lower, it will send a notification if you set up appris
 1. Home Assistant: Use directions in my [repo](https://github.com/jdeath/homeassistant-addons/tree/main/royalpricecheck)
 1. Docker: See directions in docker section above
 1. Windows: Use windows task schedular
-    1. Create a basic task. Select a daily trigger, suggest a little before you wake up
+    1. Type "task schedular" in Windows search bar to bring up program (icon is a clock with 12-3 o'clock shadded)
+    1. Create a basic task (Action Menu->Create Basic Task)
+    1. Select a daily trigger, suggest a little before you wake up
     1. Action, select "Start a Program"
     1. In "Program/script" Select the CheckRoyalCaribbeanPrice.exe file you download from here. Make sure the config.yaml is in same directory as .exe (if running python script, should be able to put python.exe the full path of this the script location)
     1. In "Start in (optional)" enter the directory of the .exe/.yaml (you can copy the "Program/script" field, paste it, and remove the CheckRoyalCaribbeanPrice.exe)
@@ -306,7 +356,7 @@ If you have their username/password, you can add it to the list of accounts in t
 
 **Do you have a GTY Room and want to know the room you will likely get?** If a room is not officially assigned yet, the code displays GTY (meaning guarantee) for your room number. However, any excursion purchased will show the passenger's name and the room number currently associated with that excursion. Guess what? That room number is likely the room you will be officially assigned. Confirmed by the author, please post an issue if you can confirm this as well.
 
-**Are you browsing the website for the best prices?** Always add the item to your cart and then go to the next page where you enter your credit card. Often the price will be lower in the screen where you enter your credit card then in your cart. If on the fense, do the extra step and you may be suprised!
+**Are you browsing the website for the best prices?** Always add the item to your cart and then go to the next page where you enter your credit card. Often the price will be lower in the screen where you enter your credit card then in your cart. If on the fence, do the extra step and you may be suprised!
 
 ## Related Tools
 
@@ -331,29 +381,40 @@ Thanks to contributors:
 - Frommers.com for featuring in an [article](https://www.frommers.com/tips/cruise/how-to-save-hundreds-on-royal-caribbeans-packages-and-excursions/)
   
 # Issues
-1. Will not work if your password has an % in it. Change your password (replace % with ! for instance). Working on a fix. PRs welcome
+1. ~~Will not work if your password has an % in it. Change your password (replace % with ! for instance).~~ Fixed in > 3.0.1
 1. OBC will display in USD even if cruise being checked in a different currency. Not fixable as this is how OBC is provided
 1. Please double check that the price is lower before you rebook! I am not responsible if you book at a higher price!
 1. Double check you are cancelling the item for the correct cruise
 
 # Browse RoyalCaribbean Prices
-This is a new script that will browse any Royal Caribbean or Celebrity sailing and show current public prices for excursions/drink packages/etc. If you book the cruise, the price could be lower than shown due to C&A or casino specials.  It will provide a link to the Royal Caribbean website which has the product prices for that cruise (be sure to be logged out of the RC website or link will not work). Code will also print all the prices. This does not require a Royal Caribbean or Celebrity account and can be used by anyone. Inspired by and similar functionality to `https://cruisespotlight.com/royal-caribbean-cruise-planner-price-lookup/`. 
+This will browse any Royal Caribbean or Celebrity sailing and display current public prices for **every** excursion/drink package/dinning package sold on a cruise. If you book the cruise, the price could be lower than shown due to C&A or casino specials.  It will provide a link to the Royal Caribbean or Celebrity website which has the product prices for that cruise (be sure to be logged out of the website or link will not work). It will  print any scheduled activities for the cruise, such as trivia and gameshows and theme nights. It will also print the current price of cheapest room in each catagory (inside, oceanview, balcony, suite). It will print MDR menus. This program does **not** require a configuration file nor a Royal Caribbean/Celebrity account. Inspired by and similar functionality to `https://cruisespotlight.com/royal-caribbean-cruise-planner-price-lookup/` website. 
+
+Windows download [BrowseRoyalCaribbeanPrice.exe](https://github.com/jdeath/CheckRoyalCaribbeanPrice/releases/latest/download/BrowseRoyalCaribbeanPrice.exe) 
 
 You simply run the script. It will prompt you to select the ship and sailing from a menu.
 - `python BrowseRoyalCaribbeanPrice.py` or `BrowseRoyalCaribbeanPrice.exe`. 
 
-Defaults to USD currency. If you want a different currency, for example DKK:
+Defaults to system defined currency. If you want a different currency, for example DKK:
 - `python BrowseRoyalCaribbeanPrice.py -c DKK` or  `BrowseRoyalCaribbeanPrice.exe -c DKK`
 
 If you are looking for a specific ship or sail date, you may also specify them on the command line as well.  Some examples are: 
 - `python BrowseRoyalCaribbeanPrice.py -s Wonder` or `BrowseRoyalCaribbeanPrice.exe -s Wonder`
-- `python BrowseRoyalCaribbeanPrice.py -d 05/10/27` or `BrowseRoyalCaribbeanPrice.exe -d 05/10/27`
+- `python BrowseRoyalCaribbeanPrice.py -d 05/10/2027` or `BrowseRoyalCaribbeanPrice.exe -d 05/10/2027`
+  - Please note that you may need to adjust the date format for your particular locale setting (for example, '5/10/2027' insead of '05/10/2027')
+
+You may sort the resulting list per category alphabetically, by price, or using the default order from Royal Caribbean's servers.  Some examples are:
+- `python BrowseRoyalCaribbeanPrice.py -o alpha` or `python BrowseRoyalCaribbeanPrice.py -o price`
 
 Command-line options may be used in any combination.  They are:
-- -c, --currency: currency (default: USD)
+- -c, --currency: currency (default: System currency) (e.g USD, GBP, DKK or others)
 - -s, --ship: The ship to browse for; do not include 'of the Seas' after the ship name (Royal Caribbean) or 'Celebrity' before it (Celebrity)
 - -d, --saildate: Date of the sailing to browse for (date format is mm/dd/yy)
-
+- -k, --sortkey: Sort each category alphabetically, by price (lowest to highest), or the default order from the server (default)
+- -o, --sortorder: Sort each category in ascending or descending order, based on the sortkey value
+- -w, --watchlistcodes: Display the codes for each product to put in `CheckRoyalCaribbeanPrice.py` product watchlist function (default no display)
+- -l, --logfile: Output also saves to file (eg. output.txt)
+   
+Note: Due to API limiations, `BrowseRoyalCaribbeanPrice.py` only shows price for the default variant (eg. 1 Wifi device not 2, 12 evian bottles not 24), These items are for sale, but the API does not return price. The `CheckRoyalCaribbeanPrice.py` script will find the price for these.
 There are no plans to add price checking/price history to this script. Use the `CheckRoyalCaribbeanPrice.py` script for that. If you really want to check public prices which may not be representative of the real deal you can get, just use `RoyalPriceTracker.com`.
 
 # Spreadsheet scripts
@@ -384,3 +445,6 @@ This script uses account information in config.yaml to login to the Royal Caribb
 
 ## ChartProductHistory.py
 This script uses only the spreadsheet created by GetProducts.py to create a chart of the prices of a specific item. It adds or updates a tab with the product requested. It requires two parameters, spreadsheet file name and product name. Example: python ChartProductHistory.py -f="R-123456-products.xlsx" -p="Deluxe Beverage Package"
+Cruise activity schedule, such as trivia and game shows, often only populated a few days before the cruise. Look at sailing 0) or 1) in the list to get an idea of current activities on the ship. This is much faster than changing your cruise in the App! Will print MDR menus if available. For Royal, look for the "Dress Code" activity and for Celebrity look for "Tonight's Attire" activity to see the theme nights.
+
+You can run this on the iPhone, following the iPhone install directions and download the [BrowseRoyalCaribbeanPrice.py](https://raw.githubusercontent.com/jdeath/CheckRoyalCaribbeanPrice/refs/heads/main/BrowseRoyalCaribbeanPrice.py) to your phone, no need to edit as the Browse script does not need username/password.
