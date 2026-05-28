@@ -1,8 +1,6 @@
 import requests
 import yaml
-from apprise import Apprise
 from datetime import datetime,date, timedelta, timezone
-from bs4 import BeautifulSoup
 from urllib.parse import urlparse, parse_qs, quote
 import re
 import base64
@@ -12,8 +10,15 @@ import locale
 import sys
 import traceback
 import time
+import os
+import platform
 
-appKey = "hyNNqIPHHzaLzVpcICPdAdbFV8yvTsAm"
+appkey_mobile = 'cdCNc04srNq4rBvKofw1aC50dsdSaPuc'
+appversion_mobile = '1.73.4'
+user_agent_mobile = 'royal/1.73.4 (com.rccl.royalcaribbean; build:2528; android 16) okhttp/4.12.0'
+
+user_agent_web = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:149.0) Gecko/20100101 Firefox/149.0'
+appkey_web = 'hyNNqIPHHzaLzVpcICPdAdbFV8yvTsAm'
 
 currencyOverride = ""
 minimumSavingAlert = None
@@ -55,16 +60,22 @@ def get_config_path():
     parser = argparse.ArgumentParser(description="Check Royal Caribbean Price")
     parser.add_argument('-c', '--config', type=str, default='config.yaml', help='Path to configuration YAML file (default: config.yaml)')
     args = parser.parse_args()
-    return args.config
+    if platform.system() != "iOS":
+        return args.config
+    else:
+        return os.path.expanduser('~/Documents') + "/" + args.config
 
 def build_apprise_from_config(config_path):
-    apobj = Apprise()
+    
+    apobj = None
     notify_on_error = False
     try:
         with open(config_path, 'r') as file:
             data = yaml.safe_load(file) or {}
             notify_on_error = bool(data.get('notifyOnError', False))
             if 'apprise' in data:
+                from apprise import Apprise
+                apobj = Apprise()
                 for apprise in data['apprise']:
                     url = apprise['url']
                     apobj.add(url)
@@ -82,16 +93,28 @@ def main(config_path=None):
     timestamp = datetime.now()
     print(" ")
     
-    apobj = Apprise()
+    #apobj = Apprise()
+    
+    if platform.system() == "iOS":
+        global GREEN
+        global RESET
+        global BLUE
+        global YELLOW
+        GREEN = ""
+        RESET = ""
+        BLUE = ""
+        YELLOW = ""
+        
     try:    
         with open(config_path, 'r') as file:
             data = yaml.safe_load(file)
             if 'dateDisplayFormat' in data:
                 global dateDisplayFormat
                 dateDisplayFormat = data['dateDisplayFormat']
-
             if 'logFile' in data:
                 logFile = data['logFile']
+                if platform.system() == "iOS":
+                    logFile = os.path.expanduser('~/Documents') + "/" + logFile
                 print(f"Logging run to file: {logFile}")
                 sys.stdout = Logger(logFile)
                 sys.stderr = sys.stdout
@@ -99,11 +122,15 @@ def main(config_path=None):
             print("Report generated " + timestamp.strftime(dateDisplayFormat + " %X"))
             
             if 'apprise' in data:
+                from apprise import Apprise
+                apobj = Apprise()
                 for apprise in data['apprise']:
                     url = apprise['url']
                     apobj.add(url)
-
-            if 'apprise_test' in data and data['apprise_test']:
+            else:
+                apobj = None
+            
+            if 'apprise' in data and 'apprise_test' in data and data['apprise_test']:
                 apobj.notify(body="This is only a test. Apprise is set up correctly", title='Cruise Price Notification Test')
                 print("Apprise Notification Sent...quitting")
                 quit()
@@ -123,7 +150,7 @@ def main(config_path=None):
                 print(YELLOW + f"Only alerting for savings >= {minimumSavingAlert}" + RESET)
 
             global shipDictionary
-            shipDictionary = getShipDictionary()
+            shipDictionary = getShipDictionaryWeb()
             
             # Load watch list configuration
             watchListItems = []
@@ -141,7 +168,7 @@ def main(config_path=None):
             reservationPricePaid = {}
             if 'reservationPricePaid' in data:
                 reservationPricePaid=data.get('reservationPricePaid', {})
-            
+                
             if 'accountInfo' in data:
                 numAccounts = len(data['accountInfo'])
                 for accountInfo in data['accountInfo']:
@@ -164,7 +191,7 @@ def main(config_path=None):
                        friendlyCruiseLine = "Royal Caribbean"
 
                     print(f"\n  Using {friendlyCruiseLine} for user {username}")
-                    print(f"        {friendlyCruiseLine} loyaly number will be used for checking cabin prices")
+                    print(f"        {friendlyCruiseLine} loyalty number will be used for checking cabin prices")
                     session = requests.session()
                     global foundItems # Clear found items between accounts
                     foundItems = [] # Clear found items between accounts
@@ -185,10 +212,9 @@ def main(config_path=None):
                 for cruises in data['cruises']:
                         cruiseURL = cruises['cruiseURL'] 
                         paidPrice = cruises['paidPrice']
-                        # Remove letters from here. You should have the correct URL if have addons
-                        paidPrice = re.sub(r'[a-zA-Z]', '', paidPrice)
+                        paidPriceStruct = {"paidPrice":float(paidPrice)} # For New structure
                         session = requests.session()
-                        get_cruise_price(cruiseURL, session, paidPrice, apobj, False, None,None)
+                        get_cruise_price(cruiseURL, session, paidPriceStruct, apobj, False, None,None)
                         
     except FileNotFoundError:
         print("No Configuration File Found")
@@ -197,11 +223,40 @@ def main(config_path=None):
         if user_input == "y":
             url = 'https://raw.githubusercontent.com/jdeath/CheckRoyalCaribbeanPrice/refs/heads/main/SAMPLE-SIMPLE-config.yaml'
             response = requests.get(url)
-            response.raise_for_status() 
-            with open("config.yaml", "wb") as f:
+            response.raise_for_status()
+            localFileName = "config.yaml"
+            if platform.system() == "iOS":
+                localFileName = os.path.expanduser('~/Documents') + "/config.yaml"    
+            with open(localFileName, "wb") as f:
                 f.write(response.content)
             print("File in current directory. Edit Username/password then run tool again")
 
+def _extract_json_array(text: str, key: str):
+    """Find "key": [ ... ] handling arbitrary nesting."""
+    m = re.search(rf'"{re.escape(key)}"\s*:\s*\[', text)
+    if not m:
+        return None
+    start = m.end() - 1  # position of opening [
+    depth, i = 0, start
+    in_string, escape = False, False
+    while i < len(text):
+        ch = text[i]
+        if escape:
+            escape = False
+        elif ch == "\\" and in_string:
+            escape = True
+        elif ch == '"':
+            in_string = not in_string
+        elif not in_string:
+            if ch == "[":
+                depth += 1
+            elif ch == "]":
+                depth -= 1
+                if depth == 0:
+                    return json.loads(text[start:i + 1])
+        i += 1
+    return None
+    
 def string_to_float(s: str) -> float:
     s = s.strip()
 
@@ -249,6 +304,39 @@ def days_between(d1, d2):
     dt2 = datetime.strptime(d2, "%Y%m%d")
     return (dt2 - dt1).days
 
+def getDiningAndPrices(amendtoken, isRoyal: bool = True , country: str = "USA") -> dict:
+
+    if isRoyal:
+        RSC_URL = "https://www.royalcaribbean.com/usa/en/booked/overview"
+    else:
+        RSC_URL = "https://www.celebritycruises.com/usa/en/booked/overview"
+        
+    HEADERS = {
+        "User-Agent": user_agent_web,
+        "Accept": "text/x-component",
+        "RSC": "1",
+    }
+    
+    resp = requests.get(RSC_URL, params={"token": amendtoken, "country": country}, headers=HEADERS, timeout=30)
+    
+    text = resp.text
+    result = {}
+
+    dining = _extract_json_array(text, "diningSelection")
+    if dining is not None:
+        result["diningSelection"] = dining
+
+    prices = _extract_json_array(text, "prices")
+    if prices is not None:
+        result["prices"] = prices
+    
+    pricingAddOns = _extract_json_array(text, "pricingAddOns")
+    if pricingAddOns is not None:
+        result["pricingAddOns"] = pricingAddOns
+        
+    return result
+
+
 def getFinalPaymentDate(numberOfNights, sailDate):
     
     dateOfSailing = date(int(sailDate[0:4]), int(sailDate[4:6]), int(sailDate[6:8]))
@@ -267,12 +355,14 @@ def login(username,password,session,cruiseLineName):
     headers = {
         'Content-Type': 'application/x-www-form-urlencoded',
         'Authorization': 'Basic ZzlTMDIzdDc0NDczWlVrOTA5Rk42OEYwYjRONjdQU09oOTJvMDR2TDBCUjY1MzdwSTJ5Mmg5NE02QmJVN0Q2SjpXNjY4NDZrUFF2MTc1MDk3NW9vZEg1TTh6QzZUYTdtMzBrSDJRNzhsMldtVTUwRkNncXBQMTN3NzczNzdrN0lC',
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:136.0) Gecko/20100101 Firefox/136.0',
+        'User-Agent': user_agent_web,
     }
     
     urlSafePassword  = quote(password, safe='')
-    data = f'grant_type=password&username={username}&password={urlSafePassword}&scope=openid+profile+email+vdsid'
     
+    data = f'grant_type=password&username={username}&password={urlSafePassword}&scope=openid+profile+email+vdsid'
+    #print(data)
+    #quit()
     try:
         response = session.post('https://www.'+cruiseLineName+'.com/auth/oauth2/access_token', headers=headers, data=data)
     except Exception as e:
@@ -296,12 +386,12 @@ def login(username,password,session,cruiseLineName):
 def getInCartPricePrice(access_token,accountId,session,reservationId,ship,startDate,prefix,quantity,paidPrice,currency,product,apobj, guest, passengerId,passengerName,room, orderCode, orderDate, owner):
         
     headers = {
-    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:145.0) Gecko/20100101 Firefox/145.0',
+    'User-Agent': user_agent_web,
     'Accept': 'application/json',
     'Accept-Language': 'en-US,en;q=0.5',
     'X-Requested-With': 'XMLHttpRequest',
     'Access-Token': access_token,
-    'AppKey': appKey,
+    'AppKey': appkey_web,
     'vds-id': accountId,
     'Account-Id': accountId,
     'channel': 'web',
@@ -376,7 +466,7 @@ def getNewBeveragePrice(access_token,accountId,session,reservationId,ship,startD
     
     headers = {
         'Access-Token': access_token,
-        'AppKey': appKey,
+        'AppKey': appkey_web,
         'vds-id': accountId,
     }
     
@@ -402,7 +492,7 @@ def getNewBeveragePrice(access_token,accountId,session,reservationId,ship,startD
 
     payload = response.json().get("payload")
     if payload is None:
-        print(f"{prefix} not available for passenger")
+        print(f"{prefix} {product} not available for passenger")
         return
 
     title = payload.get("title")    
@@ -426,7 +516,7 @@ def getNewBeveragePrice(access_token,accountId,session,reservationId,ship,startD
                 tempString += "per night "
             tempString += f"for {title} of: {paidPrice} {currency} (No Longer for Sale)" + RESET
         else:
-            tempString = YELLOW + f"\t{passengerName.ljust(10)} not available or already booked" + RESET
+            tempString = YELLOW + f"\t{passengerName.ljust(10)} {title} not available or already booked" + RESET
             
         print(tempString)
         return
@@ -481,7 +571,8 @@ def getNewBeveragePrice(access_token,accountId,session,reservationId,ship,startD
             print(YELLOW + text + RESET)
         else:
             print(RED + text + RESET)
-            apobj.notify(body=text, title='Cruise Addon Price Alert')
+            if apobj is not None:
+                apobj.notify(body=text, title='Cruise Addon Price Alert')
     else:
         if forWatch:
             tempString = GREEN + f"{passengerName.ljust(10)} {title} price "
@@ -545,7 +636,7 @@ def getLoyalty(access_token,accountId,session):
     loyaltyNumber = None
     headers = {
         'Access-Token': access_token,
-        'AppKey': appKey,
+        'AppKey': appkey_web,
         'account-id': accountId,
     }
 
@@ -568,7 +659,7 @@ def getLoyalty(access_token,accountId,session):
     clubRoyaleLoyaltyIndividualPoints = loyalty.get("clubRoyaleLoyaltyIndividualPoints")
     if clubRoyaleLoyaltyIndividualPoints is not None and clubRoyaleLoyaltyIndividualPoints > 0:
         clubRoyaleLoyaltyTier = loyalty.get("clubRoyaleLoyaltyTier")
-        print(f"\tCasino Tier: {clubRoyaleLoyaltyTier} - {clubRoyaleLoyaltyIndividualPoints} Points")
+        print(f"\tCasino Royale Tier: {clubRoyaleLoyaltyTier} - {clubRoyaleLoyaltyIndividualPoints} Credits")
 
     captainsClubId = loyalty.get("captainsClubId")
     if captainsClubId is not None:
@@ -582,7 +673,7 @@ def getLoyalty(access_token,accountId,session):
     celebrityBlueChipLoyaltyIndividualPoints = loyalty.get("celebrityBlueChipLoyaltyIndividualPoints")
     if celebrityBlueChipLoyaltyIndividualPoints is not None and celebrityBlueChipLoyaltyIndividualPoints > 0:
         clubRoyaleLoyaltyTier = loyalty.get("celebrityBlueChipLoyaltyTier","Unknown")
-        print(f"\tBlue Chip Tier: {clubRoyaleLoyaltyTier} - {celebrityBlueChipLoyaltyIndividualPoints} Points")
+        print(f"\tBlue Chip Tier: {clubRoyaleLoyaltyTier} - {celebrityBlueChipLoyaltyIndividualPoints} Credits")
 
     return loyaltyNumber
 
@@ -595,7 +686,7 @@ def getNumberOfNights(access_token,accountId,session,loyaltyNumber):
     
     headers = {
         'Access-Token': access_token,
-        'AppKey': appKey,
+        'AppKey': appkey_web,
         'account-id': accountId,
     }
 
@@ -622,7 +713,7 @@ def getProfile(access_token,accountId,cruiseLineName,session):
     cAndASharedPoints = 0
     headers = {
         'Access-Token': access_token,
-        'AppKey': appKey,
+        'AppKey': appkey_web,
         'account-id': accountId,
     }
 
@@ -654,12 +745,12 @@ def getProfile(access_token,accountId,cruiseLineName,session):
         loyaltyNumber = cAndANumber
         totalNights, totalTrips = getNumberOfNights(access_token,accountId,session,loyaltyNumber)
         if totalNights > 0:
-            print(f"\tTotal Trips: {totalTrips} - Total Nights: {totalNights}")
+            print(f"\tTotal Trips on Royal: {totalTrips} - Total Nights: {totalNights}")
     
-    clubRoyaleLoyaltyIndividualPoints = loyalty.get("clubRoyaleLoyaltyIndividualPoints")
-    if clubRoyaleLoyaltyIndividualPoints is not None and clubRoyaleLoyaltyIndividualPoints > 0:
-        clubRoyaleLoyaltyTier = loyalty.get("clubRoyaleLoyaltyTier")
-        print(f"\tCasino Tier: {clubRoyaleLoyaltyTier} - {clubRoyaleLoyaltyIndividualPoints} Points")
+    clubRoyaleLoyaltyTier = loyalty.get("clubRoyaleLoyaltyTier","Unknown") 
+    if clubRoyaleLoyaltyTier != "Unknown":
+        clubRoyaleLoyaltyIndividualPoints = loyalty.get("clubRoyaleLoyaltyIndividualPoints",0)
+        print(f"\tCasino Royale Tier: {clubRoyaleLoyaltyTier} - {clubRoyaleLoyaltyIndividualPoints} Credits")
 
     captainsClubId = loyalty.get("captainsClubId")
     if captainsClubId is not None:
@@ -670,11 +761,11 @@ def getProfile(access_token,accountId,cruiseLineName,session):
         loyaltyNumber = captainsClubId
         totalNights, totalTrips = getNumberOfNights(access_token,accountId,session,loyaltyNumber)
         if totalNights > 0:
-            print(f"\tTotal Trips: {totalTrips} - Total Nights: {totalNights}")
+            print(f"\tTotal Trips on Celebrity: {totalTrips} - Total Nights: {totalNights}")
 
-    celebrityBlueChipLoyaltyIndividualPoints = loyalty.get("celebrityBlueChipLoyaltyIndividualPoints")
-    if celebrityBlueChipLoyaltyIndividualPoints is not None and celebrityBlueChipLoyaltyIndividualPoints > 0:
-        clubRoyaleLoyaltyTier = loyalty.get("celebrityBlueChipLoyaltyTier","Unknown")
+    clubRoyaleLoyaltyTier = loyalty.get("celebrityBlueChipLoyaltyTier","Unknown")
+    if clubRoyaleLoyaltyTier != "Unknown":
+        celebrityBlueChipLoyaltyIndividualPoints = loyalty.get("celebrityBlueChipLoyaltyIndividualPoints",0)
         print(f"\tBlue Chip Tier: {clubRoyaleLoyaltyTier} - {celebrityBlueChipLoyaltyIndividualPoints} Points")
 
     # Return the correct loyality number based on the account being used
@@ -690,7 +781,7 @@ def getVoyages(access_token,accountId,session,apobj,cruiseLineName,reservationFr
 
     headers = {
         'Access-Token': access_token,
-        'AppKey': appKey,
+        'AppKey': appkey_web,
         'vds-id': accountId,
     }
     
@@ -715,6 +806,7 @@ def getVoyages(access_token,accountId,session,apobj,cruiseLineName,reservationFr
         sys.exit(1)
 
     for booking in response.json().get("payload").get("profileBookings"):
+        
         reservationId = booking.get("bookingId")
         passengerId = booking.get("passengerId")
         sailDate = booking.get("sailDate")
@@ -727,6 +819,8 @@ def getVoyages(access_token,accountId,session,apobj,cruiseLineName,reservationFr
         stateroomType = booking.get("stateroomType")
         stateroomNumber = booking.get("stateroomNumber")
         stateroomTypeName = "NONE"
+        
+        amendToken = booking.get("amendToken")
         
         if stateroomType == "I":
             stateroomTypeName = "INTERIOR"
@@ -750,14 +844,21 @@ def getVoyages(access_token,accountId,session,apobj,cruiseLineName,reservationFr
         for guest in guests:
             stateroomCategoryCode = guest.get("stateroomCategoryCode")
             stateroomSubtype = booking.get("stateroomSubtype")
-            
+            stateroomType = booking.get("stateroomType")
             # Work around for Celebrity Concierge GTY which does not return this info
+            # Work around for Royal Interior GTY which does not return this info
             if stateroomCategoryCode is None and stateroomSubtype is None:
-                stateroomCategoryCode = "XC"
-                stateroomSubtype = "XC"
-                if displayCruisePrices:
-                    print(YELLOW + "Data is missing from API. Cruise Price Check May Not Work - Use Manual Method" + RESET)
-                
+                 if displayCruisePrices:
+                    print(YELLOW + "Data is missing from API. Code is taking a guess to fixing" + RESET)
+                    print(YELLOW + "Add category override in config.yaml if wrong category" + RESET)
+                    
+                 if stateroomType == "B" and brandCode == "C":
+                     stateroomCategoryCode = "XC"
+                     stateroomSubtype = "XC"
+                 if stateroomType == "I" and brandCode == "R":
+                     stateroomCategoryCode = "ZI"
+                     stateroomSubtype = "ZI"
+                        
             numberOfPassengers = numberOfPassengers + 1
             firstName = guest.get("firstName").capitalize()
             birthDate = guest.get("birthdate")
@@ -805,6 +906,65 @@ def getVoyages(access_token,accountId,session,apobj,cruiseLineName,reservationFr
         else:
             GetCheckinInfo(access_token,accountId,session,reservationId,passengerId,shipCode,sailDate,apobj)
         
+        result = getDiningAndPrices(amendToken, brandCode == "R", bookingOfficeCountryCode)
+        #print(result) # comment out if have all-in or refundable fare and create github issue
+  
+        diningSelection = result.get("diningSelection",[])
+        for selection in diningSelection:
+            if selection.get("sittingTime","") == "MY TIME":
+                print("Dining: My Time Open Sitting")
+            else:
+                diningString = "Dining: " + selection.get("sittingType","") + " " + selection.get("sittingTime","")
+                tableSize = selection.get("tableSize","")
+                if tableSize != "" and tableSize != "00":
+                    diningString += " Table Size: " + selection.get("tableSize","")
+                print(diningString)
+        
+        paymentString = ""
+        gross_totals = None
+        prepaidGratsFlag = False
+        insuranceFlag = False
+        allIncludedFlag = False
+        cruisePaidPriceFromAPI = result.get("prices",[])
+        for curPrice in cruisePaidPriceFromAPI:
+            priceTypeCode = curPrice.get("priceTypeCode","")
+            amount = curPrice.get("amount",None)
+            if amount == 0:
+                continue
+                
+            if priceTypeCode == "GROSS_TOTALS":
+                gross_totals = amount
+                #paymentString += f" Total: {amount} "
+            if priceTypeCode == "GRATUITIES":
+                prepaidGratsFlag = True
+                paymentString += f" Including: {amount} Gratituties"
+            if priceTypeCode == "TRIP_INSURANCE":
+                insuranceFlag = True
+                paymentString += f" Including: {amount} Insurance"
+            if "ALL_INC" in priceTypeCode or "INCLUDED" in priceTypeCode:
+                allIncludedFlag = True
+                print("please post an issue with this info")
+                print(priceTypeCode)
+                paymentString += f" Including: {amount} All Included Drinks/WiFi"    
+            #if priceTypeCode == "PAYMENTS_APPLIED": # This may account for TA Take
+            #    paymentString += f" You Already Paid: {amount}"
+            if priceTypeCode == "BALANCE_DUE":
+                paymentString += f" You Still Owe: {amount}"    
+        
+        paidPriceStruct = {}
+        
+        if gross_totals is not None:
+            # Force Total Shown First. Other order less important
+            
+            paidPriceStruct['reservation'] = reservationId
+            paidPriceStruct['paidPrice'] = gross_totals
+            paidPriceStruct['gratuities'] = prepaidGratsFlag
+            paidPriceStruct['tripInsurance'] = insuranceFlag
+            paidPriceStruct['allInUpgrade'] = allIncludedFlag
+            paymentString = f"Cruise Fare - Total {gross_totals}{paymentString}"
+            print(paymentString)
+ 
+        
         
         finalPaymentDate = getFinalPaymentDate(numberOfNights, sailDate)
         finalPaymentDateDisplay = finalPaymentDate.strftime(dateDisplayFormat)
@@ -843,16 +1003,32 @@ def getVoyages(access_token,accountId,session,apobj,cruiseLineName,reservationFr
             if state is not None:
                 cruisePriceURL += f"&r0k={state}"
             
-            paidPrice = None
             #print(cruisePriceURL)
-            if str(reservationId) in reservationPricePaid:
-                paidPrice = reservationPricePaid.get(str(reservationId))
+            if isinstance(reservationPricePaid,dict) and reservationPricePaid:
+                print("Update Config To Use New Paid Price Structure - See Readme")
+                if str(reservationId) in reservationPricePaid:
+                    paidPrice = reservationPricePaid.get(str(reservationId),None)
+                    if paidPrice is not None:
+                        if paidPriceStruct:
+                            print("Can remove paidPrice in config.yaml if above cruise price is correct")
+                            print("Overriding with config.yaml values")
+                        paidPriceStruct[paidPrice] = float(paidPrice) # Override Price
+            elif isinstance(reservationPricePaid,list):        
+                for reservation in reservationPricePaid:
+                    if int(reservationId) == int(reservation.get("reservation")):
+                        if paidPriceStruct:
+                            print("Can remove reservationPricePaid entry config.yaml if above cruise price is correct")
+                            print("Price/Gratuities/Insurance should handled")
+                            print("Need to keep (if needed) category Override, military, police, fire, coupon code, or a refundable fare")
+                            print("Overriding with config.yaml values")
+                        for item in reservation:
+                            paidPriceStruct[item] = reservation.get(item)
                 
             if stateroomType != "NONE":
-                get_cruise_price(cruisePriceURL, session, paidPrice, apobj, True, finalPaymentDate, loyaltyNumber, state)
+                get_cruise_price(cruisePriceURL, session, paidPriceStruct, apobj, True, finalPaymentDate, loyaltyNumber, state)
             else:
                 print(YELLOW + "Cannot Check Cruise Price - Use Manual URL Method" + RESET)
-
+                
         getOrders(access_token,accountId,session,reservationId,passengerId,shipCode,sailDate,numberOfNights,apobj,cruiseLineName)
         print(" ")
         
@@ -874,7 +1050,7 @@ def getOrders(access_token,accountId,session,reservationId,passengerId,ship,star
     
     headers = {
         'Access-Token': access_token,
-        'AppKey': appKey,
+        'AppKey': appkey_web,
         'Account-Id': accountId,
     }
     
@@ -962,7 +1138,7 @@ def getOrders(access_token,accountId,session,reservationId,passengerId,ship,star
                     
                     if guest.get("orderStatus") == "CANCELLED":
                         continue
-                    
+                        
                     paidPrice = guest.get("priceDetails").get("subtotal")
                     paidQuantity = guest.get("priceDetails").get("quantity")
                     
@@ -1043,12 +1219,35 @@ def parseProvidedURL(url):
     return isRoyal,sailDate,currencyCode,bookingOfficeCountryCode,shipCode,cabinClassString,stateroomTypeName,stateroomSubtype,stateroomCategoryCode,packageCode,numberOfAdults,numberOfChildren,loyaltyNumber,username,state,refundable,travelInsurance,prepaidGrats,allIncluded,senior,military,police,fire,couponCode
     
 
-def get_cruise_price(url, session, paidPrice, apobj, automaticURL,finalPaymentDate,loyaltyNumber=None,state=None):
+def get_cruise_price(url, session, paidPriceStruct, apobj, automaticURL,finalPaymentDate,loyaltyNumber=None,state=None):
     
     #print(url)
     isRoyal,sailDate,currencyCode,bookingOfficeCountryCode,shipCode,cabinClassString,stateroomTypeName,stateroomSubtype,stateroomCategoryCode,packageCode,numberOfAdults,numberOfChildren,loyaltyNumber,username,state,refundable,travelInsurance,prepaidGrats,allIncluded,senior,military,police,fire,couponCode = parseProvidedURL(url)
     roomNumber = None
     
+    # Get Overrides if needed
+    paidPrice = None
+    if paidPriceStruct is not None:
+        paidPrice = paidPriceStruct.get("paidPrice",None)
+        allIncluded = paidPriceStruct.get("allInUpgrade",allIncluded)
+        prepaidGrats = paidPriceStruct.get("gratuities",prepaidGrats)
+        travelInsurance = paidPriceStruct.get("tripInsurance",travelInsurance)
+        refundable = paidPriceStruct.get("refundable",refundable)
+        couponCode = paidPriceStruct.get("couponCode",couponCode)
+        stateroomCategoryCode =  paidPriceStruct.get("categoryOverride",stateroomCategoryCode)
+        stateroomSubtype =  paidPriceStruct.get("subcategoryOverride",stateroomSubtype)
+        senior = paidPriceStruct.get("senior",senior)
+        military = paidPriceStruct.get("military",military)
+        police = paidPriceStruct.get("police",police)
+        fire = paidPriceStruct.get("fire",fire)
+        loyaltyNumber = paidPriceStruct.get("loyaltyNumber",loyaltyNumber)
+        state = paidPriceStruct.get("state",state)
+        
+        if allIncluded and isRoyal:
+            print("Royal Does Not Have All In Fare")
+            print("Removing All In Fare. Check Documentation")
+            allIncluded = False
+            
     #print(locals())
     results = getRoomPriceViaAPI(isRoyal,bookingOfficeCountryCode,packageCode,sailDate,currencyCode,stateroomTypeName,stateroomSubtype,stateroomCategoryCode,roomNumber,loyaltyNumber,state,fire,military,police,senior,couponCode,numberOfAdults,numberOfChildren)
     
@@ -1058,26 +1257,14 @@ def get_cruise_price(url, session, paidPrice, apobj, automaticURL,finalPaymentDa
         couponCode = None
         results = getRoomPriceViaAPI(isRoyal,bookingOfficeCountryCode,packageCode,sailDate,currencyCode,stateroomTypeName,stateroomSubtype,stateroomCategoryCode,roomNumber,loyaltyNumber,state,fire,military,police,senior,couponCode,numberOfAdults,numberOfChildren)
         
-    
     roomAvailable = results.get("roomAvailable")
+    
     numberOfNights = results.get("sailingNights")
     shipName = shipDictionary.get(shipCode)
 
     sailDateDisplay = datetime.strptime(sailDate, "%Y-%m-%d").strftime(dateDisplayFormat) 
     
     preString = f"{sailDateDisplay} {shipName} {cabinClassString} {stateroomCategoryCode}"
-    
-    paidPriceLetters = ""
-    if paidPrice is not None and isinstance(paidPrice, str):
-        # Use G,I,R as keys in the price
-        paidPriceLetters = "".join([char for char in paidPrice if char.isalpha()])
-        # Remove letters from price
-        paidPrice = re.sub(r'[a-zA-Z]', '', paidPrice)
-        # make a float as it now only has numbers
-        paidPrice = float(paidPrice)
-        if 'A' in paidPriceLetters and isRoyal:
-            print("Royal Does Not Have All In Fare")
-            print("Price Check May Not Work. Check Documentation")
     
     usedDiscounts = ""
     if loyaltyNumber is not None:
@@ -1109,10 +1296,15 @@ def get_cruise_price(url, session, paidPrice, apobj, automaticURL,finalPaymentDa
             refundFareString = "allIncludedRefundableFare" 
             
         fareStruct = results.get(baseFareString)
-        price = fareStruct.get("fare")
-        grats = fareStruct.get("gratuities")
-        ins = fareStruct.get("insurance")
-        obc = fareStruct.get("obc")
+        if fareStruct is None:
+            #print(results)
+            print(f"{RED}All Included Fare is Not Available - Reverting to Non-refundable fare{RESET}")
+            fareStruct = results.get("baseFare")
+        else:
+            price = fareStruct.get("fare")
+            grats = fareStruct.get("gratuities")
+            ins = fareStruct.get("insurance")
+            obc = fareStruct.get("obc")
         
         # Save this for later
         basePrice = price
@@ -1120,7 +1312,7 @@ def get_cruise_price(url, session, paidPrice, apobj, automaticURL,finalPaymentDa
         baseIns = ins
         
         desireRefundPrice = False
-        if refundable or "R" in paidPriceLetters:
+        if refundable:
            desireRefundPrice = True
            addons += "Refundable Deposit, "
            fareStruct = results.get(refundFareString)
@@ -1132,21 +1324,21 @@ def get_cruise_price(url, session, paidPrice, apobj, automaticURL,finalPaymentDa
            else:
                refundNotFound = True
            
-        if travelInsurance or "I" in paidPriceLetters:
+        if travelInsurance:
            addons += "Travel Protection, "
            price += ins
            basePrice += baseIns
-        if prepaidGrats or "G" in paidPriceLetters:
+        if prepaidGrats:
            addons += "Prepaid grats, "
            price += grats
            basePrice += baseGrats
-        if allIncluded or "A" in paidPriceLetters:
+        if allIncluded:
            addons += "All Included, "
             
         # Strip last ,
         if addons != "":
             preString = preString + " (" + addons[:-2] + ")"  
- 
+        
     if finalPaymentDate is None:
         finalPaymentDate = getFinalPaymentDate(numberOfNights,sailDate.replace('-', ''))
         
@@ -1161,7 +1353,7 @@ def get_cruise_price(url, session, paidPrice, apobj, automaticURL,finalPaymentDa
         print(YELLOW + textString + RESET)
         
         # If you specified the URL, provide a notification to update the URL
-        if not automaticURL:
+        if not automaticURL and apobj is not None:
             apobj.notify(body=textString, title='Cruise Room Not Available')
         
         # If cruise room not available, print other room prices
@@ -1171,7 +1363,9 @@ def get_cruise_price(url, session, paidPrice, apobj, automaticURL,finalPaymentDa
             # Save API call since I have the rooms already!
             print(f"\tAvailable Rooms (non-discounted price) for {numberOfAdults} Adult and {numberOfChildren} Child on This Sailing Are:")
             for availableRoom in results.get("availableRooms"):
-                print(f"\t{availableRoom.get('name')} {availableRoom.get('price')} - Rooms Left {availableRoom.get('roomsLeft')}")
+                roomsLeft = availableRoom.get('roomsLeft')
+                if roomsLeft is not None and roomsLeft > 0:
+                    print(f"\t{availableRoom.get('name')} {availableRoom.get('price')} - Rooms Left {roomsLeft}")
         return
         
     
@@ -1190,7 +1384,7 @@ def get_cruise_price(url, session, paidPrice, apobj, automaticURL,finalPaymentDa
         if automaticURL and not pastFinalPaymentDate:
             textString = f"Rebook! {preString} New price of {price} {currencyCode}"
             if obcValue > 0:
-                textString += f" not including {obcString} OBC"
+                textString += f" not including {obcString} USD OBC"
             textString += f" is lower than {paidPrice}"
             
             if minimumSavingAlert is not None and saving < minimumSavingAlert:
@@ -1198,13 +1392,14 @@ def get_cruise_price(url, session, paidPrice, apobj, automaticURL,finalPaymentDa
                 print(YELLOW + textString + RESET)
             else:
                 print(RED + textString + RESET)
-                apobj.notify(body=textString, title='Cruise Price Alert')
+                if apobj is not None:
+                    apobj.notify(body=textString, title='Cruise Price Alert')
 
         # Don't notify if rebooking not possible
         if  automaticURL and pastFinalPaymentDate:
             textString = f"Past Final Payment Date of {finalPaymentDateDisplay} : {preString} New price of {price} {currencyCode}"
             if obcValue > 0:
-                textString += f" not including {obcString} OBC"
+                textString += f" not including {obcString} USD OBC"
             textString += f" is lower than {paidPrice}"
             print(YELLOW + textString + RESET)
             # Do not notify as no need!
@@ -1221,7 +1416,8 @@ def get_cruise_price(url, session, paidPrice, apobj, automaticURL,finalPaymentDa
                 print(YELLOW + textString + RESET)
             else:
                 print(RED + textString + RESET)
-                apobj.notify(body=textString, title='Cruise Price Alert')
+                if apobj is not None:
+                    apobj.notify(body=textString, title='Cruise Price Alert')
     else:
         tempString = GREEN + f"{preString}: You have best price of {paidPrice} {currencyCode}" + RESET
         if price > paidPrice:
@@ -1238,18 +1434,11 @@ def get_cruise_price(url, session, paidPrice, apobj, automaticURL,finalPaymentDa
         print(tempString)
         
 
-# Unused Functions
-# For Future Capability
-
-# Get List of Ships From API
-def getShips():
-
+def getShipDictionaryWeb():
     headers = {
-        'appkey': 'cdCNc04srNq4rBvKofw1aC50dsdSaPuc',
-        'accept': 'application/json',
-        'appversion': '1.54.0',
-        'accept-language': 'en',
-        'user-agent': 'okhttp/4.10.0',
+        'User-Agent': user_agent_web,
+        'Accept': 'application/json',
+        'appkey': appkey_web,
     }
 
     params = {
@@ -1257,30 +1446,27 @@ def getShips():
     }
 
     try:
-        response = requests.get('https://api.rccl.com/en/all/mobile/v2/ships', params=params, headers=headers)
+        response = requests.get('https://aws-prd.api.rccl.com/en/royal/web/v2/ships', params=params, headers=headers)
     except Exception as e:
         print(f"Can't contact cruise line servers; please try again later\n(program exception '{e}')")
-        sys.exit(1)
-
-    shipCodes = []
+        exit(1)
     ships = response.json().get("payload").get("ships")
+    shipCodes = {}    
     for ship in ships:
         shipCode = ship.get("shipCode")
-        shipCodes.append(shipCode)
         name = ship.get("name")
-        classificationCode = ship.get("classificationCode")
-        brand = ship.get("brand")
-        print(f"{shipCode} {name}")
+        shipCodes[shipCode] = name
+    
     return shipCodes
-
+ 
 def getShipDictionary():
 
     headers = {
-        'appkey': 'cdCNc04srNq4rBvKofw1aC50dsdSaPuc',
+        'appkey': appkey_mobile,
         'accept': 'application/json',
-        'appversion': '1.54.0',
+        'appversion': appversion_mobile,
         'accept-language': 'en',
-        'user-agent': 'okhttp/4.10.0',
+        'user-agent': user_agent_mobile,
     }
 
     params = {
@@ -1345,7 +1531,7 @@ def getRoyalUp(access_token,accountId,cruiseLineName,session,apobj):
 def getAllPromotions(access_token, accountId, session, ship, startDate, currency):
     headers = {
         'Access-Token': access_token,
-        'AppKey': appKey,
+        'AppKey': appkey_web,
         'vds-id': accountId,
     }
 
@@ -1409,7 +1595,7 @@ def GetCruisePriceFromAPI(currency, packageCode, sailDate, bookingType, numAdult
     }
     
     headers = {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:147.0) Gecko/20100101 Firefox/147.0',
+        'User-Agent': user_agent_web,
         'Accept': '*/*',
         'Accept-Language': 'en-US,en;q=0.9',
         'currency': currency,
@@ -1472,7 +1658,7 @@ def GetOBC(access_token,accountId,session,reservationId,passengerId,shipCode,sai
     
     headers = {
         'Access-Token': access_token,
-        'AppKey': appKey,
+        'AppKey': appkey_web,
         'Account-Id': accountId,
     }
         
@@ -1506,7 +1692,7 @@ def GetCheckinInfo(access_token,accountId,session,reservationId,passengerId,ship
     
     headers = {
         'Access-Token': access_token,
-        'AppKey': appKey,
+        'AppKey': appkey_web,
         'Account-Id': accountId,
     }
         
@@ -1529,17 +1715,23 @@ def GetCheckinInfo(access_token,accountId,session,reservationId,passengerId,ship
     if isCheckinAvailable:
         print(f"{RED}Check In Available and Not Completed{RESET}")
     else:
-        dt = datetime.fromisoformat(checkWindowOpenStartDateTime)
-        local_dt = dt.astimezone().strftime(dateDisplayFormat + " %X %Z")
-        print(f"Check In opens on: {local_dt}")
-
+        try:
+            dt = datetime.fromisoformat(checkWindowOpenStartDateTime)
+            local_dt = dt.astimezone().strftime(dateDisplayFormat + " %X %Z")
+            print(f"Check In opens on: {local_dt}")
+        except:
+            pass
 
 def checkIfRoomIsAvailable(isRoyal,countryCode,packageId,sailDate,currencyCode,stateroomSubtypeCode,categoryCode,adultCount,childCount):
     
+    #Use a More Effecient RSC command. Reduces Data returned by 30%
+    #Allows easier json parsing 
     headers = {
-        'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:149.0) Gecko/20100101 Firefox/149.0',
+        'user-agent': user_agent_web,
         'accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
         'accept-language': 'en-US,en;q=0.9',
+        "Accept": "text/x-component",
+        "RSC": "1",
         }
 
     params = {
@@ -1574,43 +1766,40 @@ def checkIfRoomIsAvailable(isRoyal,countryCode,packageId,sailDate,currencyCode,s
         headers=headers,
     )
 
-    # Extract json from html
-    if isRoyal:
-        start_var = "$L34\\\",null,"
-    else:
-        start_var = "$L33\\\",null,"
-        
-    end_var = "]}]}]]"
-    pattern = rf"{re.escape(start_var)}(.*?){re.escape(end_var)}"
-    match = re.search(pattern, response.text)
     availableRooms = []
-    if match:
-        result = match.group(1)
-        # Format text so will load as json. Needs to be done twice
-        unescaped = json.loads(f'"{result}"')
-        json_data = json.loads(unescaped)
-        data = json_data.get("data")
-        # Loop through data to see if desired room is available
-        # This also has price information, but not at the required detail
-        stateroomTypes = (data.get("rooms")[0]).get("options").get("stateroomTypes")
+    
+    # Just extract json out of data
+    rooms = _extract_json_array(response.text, "rooms")
+    
+    # If no rooms, quit
+    if rooms is None:
+        return False, availableRooms
         
-        for stateroomType in stateroomTypes:
-            stateroomSubtypes = stateroomType.get("stateroomSubtypes")
-            for stateroomSubtype in stateroomSubtypes:
-                cur_subTypeCode = stateroomSubtype.get("code")
-                cur_categoryCode = stateroomSubtype.get("categoryCode")
-                #print("Desired: " + stateroomSubtypeCode + " " + categoryCode)
-                #print("Cur:     " + cur_subTypeCode + " " + categoryCode)
-                #print(f"{stateroomSubtype.get('name')} {cur_categoryCode} {cur_subTypeCode}") 
+    stateroomTypes = rooms[0].get("options").get("stateroomTypes")
+       
+    for stateroomType in stateroomTypes:
+        stateroomSubtypes = stateroomType.get("stateroomSubtypes")
+        for stateroomSubtype in stateroomSubtypes:
+            cur_subTypeCode = stateroomSubtype.get("code")
+            cur_categoryCode = stateroomSubtype.get("categoryCode")
+            #print("Desired: " + stateroomSubtypeCode + " " + categoryCode)
+            #print("Cur:     " + cur_subTypeCode + " " + categoryCode)
+            #print(f"{stateroomSubtype.get('name')} {cur_categoryCode} {cur_subTypeCode}") 
+            if cur_subTypeCode == stateroomSubtypeCode and cur_categoryCode == categoryCode:
+                # Need to check if rooms are left.
+                # This is not always provided, so cannot use it to check inventory
+                # roomsLeft = stateroomSubtype.get("roomsLeft",0)
+                # However, sometimes it is not filled and it means it is not available
+                # We just need to deal with that
                 
-                if cur_subTypeCode == stateroomSubtypeCode and cur_categoryCode == categoryCode:
-                    return True, []
-                    
-                # Here we add available rooms. I will only use it if sold out, so ok if exits if room found
-                price = stateroomSubtype.get("pricing").get("invoice").get("total")
-                roomsLeft = stateroomSubtype.get("roomsLeft")
-                availableRooms.append({"name":stateroomSubtype.get('name') + " " + cur_categoryCode + " " + cur_subTypeCode,"price":price,"roomsLeft":roomsLeft})
+                return True, []
                 
+            # Here we add available rooms. I will only use it if sold out, so ok if exits if room found
+            price = stateroomSubtype.get("pricing").get("invoice").get("total")
+            roomsLeft = stateroomSubtype.get("roomsLeft")
+            availableRooms.append({"name":stateroomSubtype.get('name') + " " + cur_categoryCode + " " + cur_subTypeCode,"price":price,"roomsLeft":roomsLeft})
+                
+    
     return False, availableRooms
 
 def getRoomPriceViaAPI(isRoyal,countryCode,packageId,sailDate,currencyCode,stateroomTypeCode,stateroomSubtypeCode,categoryCode,roomNumber,loyaltyNumber,stateCode,fireFighter,military,police,senior,couponCode,adultCount,childCount):
@@ -1622,16 +1811,25 @@ def getRoomPriceViaAPI(isRoyal,countryCode,packageId,sailDate,currencyCode,state
     results['sailingNights'] = sailingNights
     results['roomAvailable'] = roomAvailable
     
+    # If Room is not Available, do not check the price
+    if roomAvailable is False:
+        # Print Error Message and set room available to false
+        #print("Room Not Found - Not Checking Price")
+        results['roomAvailable'] = False
+        results['availableRooms'] = availableRooms
+        return results
+    
+    
     headers = {
-    'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:149.0) Gecko/20100101 Firefox/149.0',
+    'user-agent': user_agent_web,
+    'appkey': appkey_web,
     'accept': '*/*',
     'accept-language': 'en-US,en;q=0.9',
     'content-type': 'application/json',
     }
-
+    
     params = ''
-    
-    
+        
     json_data = {
         'countryCode': countryCode,
         'packageId': packageId,
@@ -1681,8 +1879,11 @@ def getRoomPriceViaAPI(isRoyal,countryCode,packageId,sailDate,currencyCode,state
         headers=headers,
         json=json_data,
     )
-    
-    rooms = response.json().get("rooms")
+    try:
+        rooms = response.json().get("rooms")
+    except:
+        rooms = None
+        
     if rooms is None:
         # Print Error Message and set room available to false
         print("Room Price Not Found")
@@ -1728,7 +1929,32 @@ def getRoomPriceViaAPI(isRoyal,countryCode,packageId,sailDate,currencyCode,state
     
     results['availableRooms'] = availableRooms
     return results
+
+# For Future
+def getBoardingPass(access_token,accountId,bookingId,guestId):
     
+    headers = {
+        'access-token': access_token,
+        'AppKey': appkey_web,
+        'account-id': accountId,
+        'user-agent': user_agent_web,
+        'content-type': 'application/json',
+        'accept': 'application/json',
+    }
+    json_data = {
+        'guestReservationIds': [
+            {
+                'bookingId': bookingId,
+                'guestId': guestId,
+            },
+        ],
+    }
+    response = requests.post(
+       'https://aws-prd.api.rccl.com/en/royal/web/v2/guestCheckin/statuses/{accountId}',
+        headers=headers,
+        json=json_data,
+    )
+
 if __name__ == "__main__":
     config_path = get_config_path()
     apobj, notify_on_error = build_apprise_from_config(config_path)
@@ -1741,6 +1967,7 @@ if __name__ == "__main__":
         traceback.print_exc()
         if notify_on_error and len(apobj) > 0:
             body = f"Script failed at {timestamp}\n{error_summary}"
-            apobj.notify(body=body, title='Cruise Price Script Error')
+            if apobj is not None:
+                apobj.notify(body=body, title='Cruise Price Script Error')
         sys.exit(1)
  
