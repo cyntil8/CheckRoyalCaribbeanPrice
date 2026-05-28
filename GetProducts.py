@@ -300,7 +300,7 @@ def getOrders(access_token,accountId,session,reservationId,passengerId,ship,star
     }
     
     response = requests.get(
-        'https://aws-prd.api.rccl.com/en/royal/web/commerce-api/calendar/v1/' + ship + '/orderHistory',
+        f'https://aws-prd.api.rccl.com/en/royal/web/commerce-api/calendar/v1/{ship}/orderHistory',
         params=params,
         headers=headers,
     )
@@ -312,11 +312,14 @@ def getOrders(access_token,accountId,session,reservationId,passengerId,ship,star
         if order.get("orderTotals").get("total") > 0: 
             
             # Get Order Details
-            response = requests.get(
-                'https://aws-prd.api.rccl.com/en/royal/web/commerce-api/calendar/v1/' + ship + '/orderHistory/' + orderCode,
-                params=params,
-                headers=headers,
-            )
+            orderURL = f'https://aws-prd.api.rccl.com/en/royal/web/commerce-api/calendar/v1/{ship}/orderHistory/{orderCode}'
+            response = requests.get(orderURL, params=params, headers=headers)
+
+            if response.status_code != 200:
+                print("getOrders - Status:" + str(response.status_code) + " Quitting")
+                print(response.json())
+                print(orderURL)
+                quit()
                     
             for orderDetail in response.json().get("payload").get("orderHistoryDetailItems"):
                 # check for cancelled status at item-level
@@ -400,11 +403,8 @@ def getVariant(access_token,accountId,session,reservationId,passengerId,ship,sta
         'currencyIso': currencyCode,
     }
 
-    response = session.get(
-        'https://aws-prd.api.rccl.com/en/royal/web/commerce-api/catalog/v2/' + ship + '/categories/' + prefix + '/products/' + str(product),
-        params=params,
-        headers=headers,
-    )
+    variantURL= f'https://aws-prd.api.rccl.com/en/royal/web/commerce-api/catalog/v2/{ship}/categories/{prefix}/products/{str(product)}'
+    response = session.get(variantURL, params=params, headers=headers)
 
     if response.status_code == 200:
         try:

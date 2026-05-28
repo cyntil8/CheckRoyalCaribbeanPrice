@@ -19,7 +19,10 @@ def build_chart_from_description(filename, description):
         if "Chart " in sheetname or sheetname == "Sheet":
             continue
         sheet = wb[sheetname]
-        date = datetime.strptime(sheetname, "%Y-%m-%d (%H %M)")
+        try:
+            date = datetime.strptime(sheetname, "%Y-%m-%d (%H %M)")
+        except:
+            continue
         for row in sheet.iter_rows(min_row=2, values_only=True):
             desc = row[1]
             amount = row[3]
