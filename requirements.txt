@@ -2,3 +2,8 @@ Apprise
 pyinstaller
 openpyxl
 babel
+requests
+PyYAML
+# Minimum tested version for reservation-alert formatting validation.
+Apprise>=1.13.1
+curl_cffi

@@ -1,4 +1,22 @@
 config.yaml
-.vscode/settings.json
+config.yaml.*
+__pycache__
+config-c.yaml
+config-r.yaml
+output-celebrity.txt
+output-json-celebrity.txt
+output-json-royal.txt
+output-royal.txt
 .DS_Store
-*.xlsx
+output.txt
+output-json-watch.txt
+*.db
+*.db-wal
+*.db-shm
+build/
+dist/
+# Local cabin-watch state can contain loyalty numbers in checkout URLs.
+data/cabin-availability.json*
+data/cabin-availability.sqlite3*
+# Reservation availability notification state and sidecar files.
+data/reservation-availability.json*

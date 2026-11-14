@@ -1,12 +1,12 @@
 // ==UserScript==
 // @name         Check Royal Caribbean Price
 // @namespace    http://tampermonkey.net/
-// @version      1.0.5
-// @description  Check cruise prices, add-on prices, and watch list directly in-browser
+// @version      1.0.7
+// @description  Check add-on prices and your watch list directly in-browser
 // @author       jdeath / ported to Greasemonkey
 // @match        https://www.royalcaribbean.com/*
 // @match        https://www.celebritycruises.com/*
-// @grant        none
+// @grant        GM_xmlhttpRequest
 // @run-at       document-idle
 // ==/UserScript==
 
@@ -31,29 +31,58 @@
     var body = opts.data || null;
     var isText = opts.responseType === "text";
     return new Promise(function(resolve, reject) {
-      var xhr = new XMLHttpRequest();
-      xhr.open(method, url, true);
-      for (var h in headers) {
-        if (headers.hasOwnProperty(h)) xhr.setRequestHeader(h, headers[h]);
-      }
-      xhr.onload = function() {
-        var data;
-        try {
-          data = isText ? xhr.responseText : JSON.parse(xhr.responseText);
-        } catch(e) {
-          reject(new Error('Parse failed for ' + url + ' (HTTP ' + xhr.status + '): ' + e.message + '. Body: ' + xhr.responseText.substring(0, 200)));
-          return;
+      // Use GM_xmlhttpRequest if available (Tampermonkey/Violentmonkey),
+      // otherwise fall back to native XHR (Greasemonkey Firefox, etc.)
+      if (typeof GM_xmlhttpRequest === 'function') {
+        GM_xmlhttpRequest({
+          method: method,
+          url: url,
+          headers: headers,
+          data: body,
+          timeout: 30000,
+          onload: function(response) {
+            var data;
+            try {
+              data = isText ? response.responseText : JSON.parse(response.responseText);
+            } catch(e) {
+              reject(new Error('Parse failed for ' + url + ' (HTTP ' + response.status + '): ' + e.message + '. Body: ' + response.responseText.substring(0, 200)));
+              return;
+            }
+            resolve({ ok: response.status >= 200 && response.status < 300, status: response.status, data: data });
+          },
+          onerror: function(response) {
+            reject(new Error('Load failed for ' + url + ': XHR error (status ' + response.status + ')'));
+          },
+          ontimeout: function() {
+            reject(new Error('Load timed out for ' + url));
+          }
+        });
+      } else {
+        // Native XHR fallback for Greasemonkey / environments without GM_xmlhttpRequest
+        var xhr = new XMLHttpRequest();
+        xhr.open(method, url, true);
+        for (var h in headers) {
+          if (headers.hasOwnProperty(h)) xhr.setRequestHeader(h, headers[h]);
         }
-        resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, data: data });
-      };
-      xhr.onerror = function() {
-        reject(new Error('Load failed for ' + url + ': XHR error (status ' + xhr.status + ')'));
-      };
-      xhr.ontimeout = function() {
-        reject(new Error('Load timed out for ' + url));
-      };
-      xhr.timeout = 30000;
-      xhr.send(body);
+        xhr.onload = function() {
+          var data;
+          try {
+            data = isText ? xhr.responseText : JSON.parse(xhr.responseText);
+          } catch(e) {
+            reject(new Error('Parse failed for ' + url + ' (HTTP ' + xhr.status + '): ' + e.message + '. Body: ' + xhr.responseText.substring(0, 200)));
+            return;
+          }
+          resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, data: data });
+        };
+        xhr.onerror = function() {
+          reject(new Error('Load failed for ' + url + ': XHR error (status ' + xhr.status + ')'));
+        };
+        xhr.ontimeout = function() {
+          reject(new Error('Load timed out for ' + url));
+        };
+        xhr.timeout = 30000;
+        xhr.send(body);
+      }
     });
   }
 
@@ -151,7 +180,12 @@
       '    if (f) { _rcclTokenData.accessToken = f; _rcclTokenData.key = "__INITIAL_STATE__"; }\n' +
       '  }\n' +
       '  if (_rcclTokenData.accessToken) {\n' +
-      '    try { var _p = JSON.parse(atob(_rcclTokenData.accessToken.split(".")[1] + "==")); _rcclTokenData.accountId = _p.sub; _rcclTokenData.email = _p.email || _p.preferred_username || ""; } catch(e){}\n' +
+      '    try {\n' +
+      '      var _s = _rcclTokenData.accessToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");\n' +
+      '      _s += "==".slice(0, (4 - _s.length % 4) % 4);\n' +
+      '      var _p = JSON.parse(atob(_s));\n' +
+      '      _rcclTokenData.accountId = _p.sub; _rcclTokenData.email = _p.email || _p.preferred_username || "";\n' +
+      '    } catch(e){}\n' +
       '  }\n' +
       '})();\n';
     document.head.appendChild(script);
@@ -310,9 +344,17 @@
   /* ============================================================
      Date helpers
      ============================================================ */
+  function parseLocalDate(str) {
+    // Date-only ISO strings parse as UTC midnight per the ES spec, so
+    // rendering them with toLocaleDateString showed every date a day early
+    // for viewers west of UTC. Build the Date from local components instead.
+    var m = /^(\d{4})-?(\d{2})-?(\d{2})/.exec(str || '');
+    return m ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date(str);
+  }
+
   function formatDate(isoStr) {
     if (!isoStr) return '';
-    var d = new Date(isoStr.replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3'));
+    var d = isoStr instanceof Date ? isoStr : parseLocalDate(isoStr);
     return d.toLocaleDateString(undefined, DATE_FMT_OPTIONS);
   }
 
@@ -322,15 +364,15 @@
   }
 
   function aboveAgeOnSailDate(birthDate, sailDate, threshold) {
-    var b = new Date(birthDate);
-    var s = new Date(sailDate.replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3'));
+    var b = parseLocalDate(birthDate);
+    var s = parseLocalDate(sailDate);
     var age = s.getFullYear() - b.getFullYear();
     if ((s.getMonth() * 100 + s.getDate()) < (b.getMonth() * 100 + b.getDate())) age -= 1;
     return age >= threshold;
   }
 
   function getFinalPaymentDate(numberOfNights, sailDate) {
-    var sail = new Date(sailDate.replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3'));
+    var sail = parseLocalDate(sailDate);
     var deadline = 75;
     if (numberOfNights >= 15) deadline = 120;
     else if (numberOfNights >= 5) deadline = 90;
@@ -355,7 +397,7 @@
      ============================================================ */
   async function getVoyages(accountId, accessToken, brandCode) {
     var data = await apiCall(
-      API_BASE + '/v1/profileBookings/enriched/' + accountId + '?brand=' + brandCode + '&includeCheckin=false'
+      API_BASE + '/v1/profileBookings/enriched/' + accountId + '?brand=' + brandCode + '&includeCheckin=true'
     );
     return data.payload ? data.payload.profileBookings : [];
   }
@@ -948,7 +990,7 @@
     var pastFinalPayment = new Date() > finalPaymentDate;
 
     if (booking.balanceDue === true) {
-      appendHTML('<div style="color:#cc0;">Remaining balance: ' + booking.balanceDueAmount + ' due ' + formatDate(finalPaymentDate.toISOString().slice(0, 10)) + '</div>');
+      appendHTML('<div style="color:#cc0;">Remaining balance: ' + booking.balanceDueAmount + ' due ' + formatDate(finalPaymentDate) + '</div>');
     }
 
     // OBC
