@@ -20,3 +20,5 @@ data/cabin-availability.json*
 data/cabin-availability.sqlite3*
 # Reservation availability notification state and sidecar files.
 data/reservation-availability.json*
+.vscode/settings.json
+*.xlsx
